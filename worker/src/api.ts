@@ -7,8 +7,9 @@ import { now, slugify, uniqueSlug, type AlbumRow, type TrackRow, type VersionRow
 import { decryptToken, encryptToken, hashPassword, newToken, sha256Hex, type ShareRow } from "./shares.ts";
 import { carryForward, insertComment, listComments, setResolved, validateComment, type CommentInput } from "./comments.ts";
 import { dispatchJob, markJob, type JobRow } from "./ingest.ts";
-import { approveAlbum, approveRemainingTracks, EMAIL_RE, streamObject } from "./shares.ts";
+import { approveAlbum, approveRemainingTracks, streamObject } from "./shares.ts";
 import { defaultPrefs, emailReady, notifyDeliverables, sendTest, validTimezone, type NotificationPrefs } from "./notify.ts";
+import { adminCollaborators, collaboratorAdmin } from "./collaborators.ts";
 
 export const api = new Hono<{ Bindings: Env; Variables: AdminVars }>();
 // Dev only: the app runs on another localhost port. In production the app is
@@ -21,6 +22,7 @@ api.use("*", cors({
 }));
 api.use("*", requireAdmin);
 api.route("/passkeys", passkeys);
+api.route("/", collaboratorAdmin);
 
 api.get("/whoami", (c) => c.json({ admin: c.get("admin"), via: c.get("via") }));
 
@@ -71,6 +73,7 @@ api.get("/albums/:id", async (c) => {
   return c.json({
     ...album,
     deliverables_requests: requests,
+    ...(await adminCollaborators(c.env, album.id)),
     tracks: tracks.map((t) => ({ ...t, versions: versions.filter((v) => v.track_id === t.id) })),
   });
 });
@@ -134,16 +137,8 @@ function validDeliverablesUrl(s: string): boolean {
 }
 
 api.patch("/albums/:id", async (c) => {
-  const body = await c.req.json<{ title?: string; artist?: string | null; deliverables_url?: string | null; approved?: boolean; single?: boolean | null; collaborators?: string[] | null }>();
+  const body = await c.req.json<{ title?: string; artist?: string | null; deliverables_url?: string | null; approved?: boolean; single?: boolean | null }>();
   const sets: string[] = [], vals: unknown[] = [];
-  if (body.collaborators !== undefined) {
-    if (body.collaborators !== null && !Array.isArray(body.collaborators)) return c.json({ error: "collaborators must be a list of email addresses" }, 400);
-    const list = [...new Set((body.collaborators ?? []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
-    const bad = list.find((e) => e.length > 254 || !EMAIL_RE.test(e));
-    if (bad) return c.json({ error: `“${bad}” isn't a valid email address` }, 400);
-    if (list.length > 20) return c.json({ error: "at most 20 collaborators per album" }, 400);
-    sets.push("collaborators = ?"); vals.push(list.length ? JSON.stringify(list) : null);
-  }
   if (body.title !== undefined) { if (!body.title.trim()) return c.json({ error: "title cannot be empty" }, 400); sets.push("title = ?"); vals.push(body.title.trim()); }
   if (body.artist !== undefined) { sets.push("artist = ?"); vals.push(body.artist?.trim() || null); }
   if (body.deliverables_url !== undefined) {
@@ -755,8 +750,9 @@ api.post("/shares", async (c) => {
 api.get("/shares", async (c) => {
   const scopeId = c.req.query("scope_id");
   const q = scopeId
-    ? c.env.DB.prepare("SELECT * FROM shares WHERE scope_id = ? ORDER BY created_at DESC").bind(scopeId)
-    : c.env.DB.prepare("SELECT * FROM shares ORDER BY created_at DESC");
+    // The shares behind collaborators' players aren't links anyone was given: not listed (see Collaborators).
+    ? c.env.DB.prepare("SELECT * FROM shares WHERE scope_id = ? AND collaborator_id IS NULL ORDER BY created_at DESC").bind(scopeId)
+    : c.env.DB.prepare("SELECT * FROM shares WHERE collaborator_id IS NULL ORDER BY created_at DESC");
   return c.json((await q.all<ShareRow>()).results.map(publicShare));
 });
 

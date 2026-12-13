@@ -6,6 +6,8 @@
   import AdminGate from "./components/AdminGate.svelte";
   import AdminApprove from "./routes/admin/AdminApprove.svelte";
   import Handoff from "./routes/Handoff.svelte";
+  import Projects from "./routes/Projects.svelte";
+  import { member } from "./lib/member-api.ts";
   import { admin, AdminAuthError, adminToken, passkeyAuth } from "./lib/admin-api.ts";
 
   // Routes: /s/:token (client share page), /admin, /admin/albums/:id.
@@ -15,6 +17,9 @@
   const adminAlbumId = $derived(/^\/admin\/albums\/([^/]+)\/?$/.exec(path)?.[1] ?? null);
   const approveCode = $derived(/^\/admin\/approve\/([A-Za-z2-9]{8})\/?$/.exec(path)?.[1]?.toUpperCase() ?? null);
   const isAdmin = $derived(path === "/admin" || path.startsWith("/admin/"));
+  // A signed-in collaborator's albums: /projects, /projects/:albumId.
+  const isProjects = $derived(path === "/projects" || path.startsWith("/projects/"));
+  const projectId = $derived(/^\/projects\/([^/]+)\/?$/.exec(path)?.[1] ?? null);
   window.addEventListener("popstate", () => { path = location.pathname; });
   function navigate(to: string) { history.pushState(null, "", to); path = to; }
   function replace(to: string) { history.replaceState(null, "", to); path = to; }
@@ -28,7 +33,8 @@
     if (!atRoot || rootChecked) return;
     rootChecked = true;
     if (adminToken.get()) { replace("/admin"); return; }
-    admin.whoami().then(() => { if (atRoot) replace("/admin"); }).catch(() => {});
+    admin.whoami().then(() => { if (atRoot) replace("/admin"); })
+      .catch(() => member.me().then(() => { if (atRoot) replace("/projects"); }).catch(() => {}));
   });
   async function signOut() { await passkeyAuth.signOut(); adminState = "gate"; rootChecked = true; replace("/"); }
 
@@ -43,6 +49,8 @@
 
 {#if token}
   <SharePage {token} onnavigate={navigate} />
+{:else if isProjects}
+  <Projects albumId={projectId} onnavigate={navigate} />
 {:else if handoffCode}
   <Handoff code={handoffCode} />
 {:else if isAdmin}

@@ -47,7 +47,12 @@
   }
   async function checkCode() {
     busy = true; error = null;
-    try { await passkeyAuth.emailVerify(email.trim(), code); history.replaceState(null, "", "/admin?passkey=offer"); onready(); }
+    try {
+      const who = await passkeyAuth.emailVerify(email.trim(), code);
+      // A collaborator (not an admin): their albums are under /projects.
+      if (who.member) { location.assign("/projects"); return; }
+      history.replaceState(null, "", "/admin?passkey=offer"); onready();
+    }
     catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
 

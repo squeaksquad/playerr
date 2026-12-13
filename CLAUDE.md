@@ -15,7 +15,8 @@ that part, and update it in the same change when behavior moves.
   this is the production engine: `app` imports it through the `$engine`
   alias (`app/vite.config.ts`). The rest of `engine-prototype/` is a test
   harness, fixtures and Node test scripts.
-- `app/` — Svelte 5 + Vite. Share page (`/s/<token>`), landing page, `/admin`.
+- `app/` — Svelte 5 + Vite. Share page (`/s/<token>`), landing page, `/admin`,
+  `/projects` (collaborators signed in by email code).
   `src/lib/player.svelte.ts` is the reactive facade over the engine.
 - `worker/` — Cloudflare Worker (Hono). D1 metadata, R2 audio, rate limits,
   a Durable Object wrapping the ingest container. Serves `app/dist`.

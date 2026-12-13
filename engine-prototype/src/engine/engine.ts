@@ -91,21 +91,33 @@ export interface ShareVersion {
   peaks?: string | null;
 }
 export interface ShareManifest {
-  share: { id: string; scope: "album" | "track"; label: string | null; allow_download: boolean; download_format: "original" | "flac" | "both"; expires_at: string | null };
+  share: { id: string; scope: "album" | "track"; label: string | null; allow_download: boolean; download_format: "original" | "flac" | "both"; expires_at: string | null;
+    /** A collaborator's private link: can't approve; may add deliverables links. */
+    collaborator?: { name: string | null; email: string; can_add_links: boolean } | null };
+  /** On a collaborator's link: their own deliverables links, whatever the approvals. */
+  my_links?: CollaboratorLink[];
   album: { id: string; slug: string; title: string; artist: string | null; has_artwork: boolean; deliverables_url?: string | null;
     approval?: { approved_at: string | null; approved_by: string | null } | null; can_approve?: boolean;
     /** Downloads allowed but no deliverables link yet: the page offers to email the client when there is one. */
     deliverables_pending?: boolean;
     /** A single: approving its track approves the album. */
-    single?: boolean } | null;
+    single?: boolean;
+    /** Collaborators' deliverables links for the album, once it's approved. */
+    links?: SharedLink[] } | null;
   /** The client may approve (or take back) single tracks: until the album is approved. */
   can_approve_tracks?: boolean;
   tracks: { id: string; position: number; title: string; versions: ShareVersion[]; approval?: TrackApproval | null;
     /** The track's own deliverables (not on a single), once the track is approved on a link that allows downloads. */
     deliverables_url?: string | null;
     /** Approved, no link of its own yet, album deliverables not open: the card offers "email me". */
-    deliverables_pending?: boolean }[];
+    deliverables_pending?: boolean;
+    /** Collaborators' deliverables links for this track, once it's approved. */
+    links?: SharedLink[] }[];
 }
+/** A collaborator's deliverables link as clients see it; `by` is the collaborator's name, if set. */
+export interface SharedLink { id: string; label: string; url: string; by: string | null }
+/** A collaborator's own link, on their private page; `track_id` null is the whole album. */
+export interface CollaboratorLink { id: string; track_id: string | null; label: string; url: string }
 /** A track approved at one version; unlocks the track's own deliverables link, if it has one (the album's need the album approved). */
 export interface TrackApproval { version_id: string | null; approved_at: string; approved_by: string | null }
 

@@ -91,7 +91,7 @@ binding, var or limit goes in both. `npm run check` typechecks.
 | GET | `/albums` | list albums, each with `new_comments`: client comments since the admin last opened it (`GET /albums/:id` marks it seen, migration 0013), plus `last_upload` and `last_comment` for sorting |
 | POST | `/albums` | `{title, artist?}` → album; same title+artist returns the existing album |
 | GET | `/albums/:idOrSlug` | album with tracks and versions |
-| PATCH | `/albums/:id` | `{title?, artist?, deliverables_url?, approved?, single?, collaborators?}`; `collaborators` (migration 0022) is a list of up to 20 addresses (lowercased, de-duplicated; `[]` or `null` clears) that also get the album-approval email, without admin links, and comes back as a JSON-array string; `deliverables_url` must be https (empty clears it) and reaches the share manifest only on links that allow downloads, once the album is approved. `approved: true` marks it approved by the admin, `false` resets the client's approval. `single` (migrations 0017, 0018): `true`/`false` is the admin's choice, `null` goes back to automatic, where an album is a single exactly while it has one track (`single_auto`; the routes that add, stack, unstack or delete tracks keep it in step). On a single, approving its track (any link, or the admin) approves the album and resetting either resets both; switching it on while a track is approved approves the album. A single's track links can also use `/s/:token/approve`, and the manifest's `album.single` tells the page |
+| PATCH | `/albums/:id` | `{title?, artist?, deliverables_url?, approved?, single?}`; `deliverables_url` must be https (empty clears it) and reaches the share manifest only on links that allow downloads, once the album is approved. `approved: true` marks it approved by the admin, `false` resets the client's approval. `single` (migrations 0017, 0018): `true`/`false` is the admin's choice, `null` goes back to automatic, where an album is a single exactly while it has one track (`single_auto`; the routes that add, stack, unstack or delete tracks keep it in step). On a single, approving its track (any link, or the admin) approves the album and resetting either resets both; switching it on while a track is approved approves the album. A single's track links can also use `/s/:token/approve`, and the manifest's `album.single` tells the page |
 | DELETE | `/albums/:id` | delete an album with its tracks, versions, comments and upload jobs; its links and its tracks' links are revoked, and its audio (unless another version uses the same keys) and unfinished uploads leave R2 |
 | PUT | `/albums/:id/artwork` | body is the image (`content-type` image/jpeg, png or webp, ≤10 MB) → album. Stored content-addressed as `artwork/<sha256>.<ext>`; the previous image leaves R2 unless another album uses it (also on DELETE and album delete). The admin page scales images over 2 MB to a 1600px JPEG first |
 | DELETE | `/albums/:id/artwork` | remove the artwork |
@@ -149,12 +149,57 @@ another version still uses the same keys.
 | POST | `/s/:token/deliverables-notify` | `{email, track_id?}`: email me when the deliverables are ready (links that allow downloads, album has no deliverables link yet; 20 waiting addresses per album). With `track_id` (migration 0024): one track's, allowed once the track is approved while it has no link of its own and the album's deliverables aren't open (409 otherwise); a track's request is answered by its own link or the album's, whichever unlocks first. One waiting request per address, album and track; asking again replaces it. The manifest's `album.deliverables_pending` and each track's `deliverables_pending` say when to offer it |
 | POST, DELETE | `/s/:token/tracks/:trackId/approve` | per-track approval (migration 0015), from any link that can see the track: POST `{name, version_id}` records who approved which version; DELETE takes it back. Both 409 once the album is approved. Unlocks the track's own deliverables link if it has one (not the album's). The manifest gives each track `approval: {version_id, approved_at, approved_by} | null`, `deliverables_url` (the track's own link, once approved on a link that allows downloads; never on a single) and `deliverables_pending`, and a top-level `can_approve_tracks` |
 | GET | `/s/:token/download-all?format=wav\|flac` | every track's newest version in one zip (stored, not compressed, so each file is byte-identical to its single download), with Content-Length; numbered in album order unless the filename already is. Same download checks as above; logs a download per file, with `via = 'zip'` |
-| GET | `/s/:token/deliverables?track=` | the share page's “Deliverables” buttons: re-checks the link, logs a `deliverables` event and 302s to the album's deliverables URL, or with `track` that track's (the event's `version_id` is the approved version, which names the track). 404 unless the link would show it: downloads allowed, album (or track) approved, link set |
+| GET | `/s/:token/deliverables?track=\|link=` | the share page's “Deliverables” buttons: re-checks the link, logs a `deliverables` event and 302s to the album's deliverables URL, with `track` that track's, or with `link` a collaborator's (`via = 'link:<id>'`) (the event's `version_id` is the approved version, which names the track). 404 unless the link would show it: downloads allowed, album (or track) approved, link set |
 | GET | `/s/:token/comments/:versionId` | comments on a version in scope |
 | POST | `/s/:token/comments/:versionId` | add a comment or a reply (replies inherit the parent's position; one level deep) |
 | POST | `/s/:token/comments/:versionId/:commentId/resolve` | `{resolved}` toggle |
 
 The manifest carries `comments: {total, open}` per version.
+
+## Collaborators (migration 0025, `src/collaborators.ts`, `src/members.ts`)
+
+People on the project besides the engineer: the mix engineer, a producer,
+management, the artist. An admin adds them per album by address
+(`collaborators`, one row per album and address, with an optional name that
+clients see beside their links). Every collaborator:
+
+- is emailed when they're added (how to sign in), on approvals (above), and
+  when another collaborator's link goes up;
+- can **sign in** at `/projects` with a one-time code to that address
+  (`/auth/email/start` and `/verify` send codes to collaborators as well as
+  admins). A collaborator who isn't an admin gets a separate session: the
+  `playerr_member` cookie, hashed in `member_sessions`, which `requireAdmin`
+  never reads, so it can't reach `/api`. It opens only `/m`.
+
+One marked **can add links** also gets a panel on their player to add, rename
+and remove their own deliverables links (`deliverable_links`: label, https
+URL, the whole album or one track; 20 each). Clients see them under the same
+rules as the engineer's links: an album link once the album is approved, a
+track link once that track is (not on a single), on links that allow
+downloads; the manifest's `album.links` and each track's `links`, as
+`{id, label, url, by}`. Leave it off when the delivery spec doesn't include
+their files: they then get no panel and no prompt.
+
+The player behind `/projects/<album id>` is an album share link marked with
+the collaborator's id (`shares.collaborator_id`): made on first open, handed
+only to the signed-in collaborator by `/m`, never emailed, and left out of
+`GET /api/shares`. It can't approve the album or tracks (403), and its manifest
+carries `share.collaborator` and `my_links`. Removing the collaborator revokes
+it and deletes their links; turning "can add links" off keeps both. Its events
+show in the downloads email "via “<name> (collaborator)”".
+
+| Method | Path | |
+|---|---|---|
+| POST | `/api/albums/:id/collaborators` | `{email, name?, can_add_links?}` (several addresses separated by spaces or commas; 20 per album); emails each new one |
+| PATCH | `/api/collaborators/:id` | `{name?, can_add_links?}`; turning links on emails them |
+| POST | `/api/collaborators/:id/invite` | email the invitation again |
+| DELETE | `/api/collaborators/:id` | remove: revokes their player's link, deletes their links |
+| DELETE | `/api/collaborator-links/:id` | take down one collaborator link |
+| GET | `/api/albums/:id` | also returns `collaborators` (with `signed_in`) and `collaborator_links` |
+| GET | `/m/me` | the signed-in collaborator's albums |
+| POST | `/m/albums/:id/open` | `{token}` of the share behind their player |
+| POST | `/m/albums/:id/links` | `{label, url, track_id?}` (can add links only) |
+| PATCH, DELETE | `/m/links/:id` | `{label?, url?}`; their own links only |
 
 ## QR handoff (`/pair`, public, rate-limited)
 
@@ -209,12 +254,18 @@ own or carried-forward copies, and tracks a client approved one by one in
 albums of more than one track (a single's approval is the album's; tracks
 approved by approving the album are in that email instead).
 
-Each album can also list collaborator addresses (migration 0022, the
-album's Collaborators section under Manage): they get the album-approval
-email too, without the admin links or settings footer. Addresses that are
-already admins getting approvals aren't emailed twice. They also hear right away when a client approves a
-track that has its own deliverables link (a single from the album, migration
-0024); other track approvals stay in the admins' digest.
+Each album can also list collaborators (the album's Collaborators section
+under Manage; see "Collaborators" below): they get the album-approval email
+too, without the admin links or settings footer. Addresses that are already
+admins getting approvals aren't emailed twice. They also hear right away when
+a client approves a track that has its own deliverables link (a single from
+the album, migration 0024; the engineer's link or a collaborator's); other
+track approvals stay in the admins' digest. A collaborator who can add links
+and hasn't for the album (or that track) gets a prompt with a button to
+`/projects/<album id>` in that email. When a collaborator adds a link that
+clients can already see, the album's other collaborators are emailed it, and
+admins who get approvals hear of every link a collaborator adds, changes or
+removes.
 
 Clients can ask to be emailed when the deliverables are ready (migration
 0016, `deliverables_requests`): any link that allows downloads, while the

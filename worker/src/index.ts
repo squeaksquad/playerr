@@ -3,6 +3,7 @@ import { api } from "./api.ts";
 import { publicShare, shareCard } from "./shares.ts";
 import { pair } from "./pair.ts";
 import { auth } from "./passkeys.ts";
+import { members } from "./members.ts";
 import { runNotifications } from "./notify.ts";
 import { dropOriginals } from "./wav.ts";
 export { IngestContainer } from "./container.ts";
@@ -14,6 +15,7 @@ app.route("/api", api);
 app.route("/s", publicShare);
 app.route("/pair", pair);
 app.route("/auth", auth);
+app.route("/m", members);
 
 // The app (client share page + admin) is a single-page bundle in the assets
 // binding. Static files are served before the Worker runs; these routes
@@ -28,6 +30,9 @@ async function appPage(c: { env: Env; req: { url: string; raw: Request } }): Pro
 app.get("/", (c) => appPage(c));
 app.get("/admin", (c) => appPage(c));
 app.get("/admin/*", (c) => appPage(c));
+// A signed-in collaborator's albums (src/members.ts).
+app.get("/projects", (c) => appPage(c));
+app.get("/projects/*", (c) => appPage(c));
 // Share links get their own title and Open Graph tags, so a link pasted into
 // Messages, Slack or email previews as the album (or track) it opens.
 app.get("/s/:token", async (c) => {

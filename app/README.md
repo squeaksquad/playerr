@@ -123,6 +123,22 @@ To test offline locally, serve the build from a second `wrangler dev` (its
 own port and a copy of `.wrangler/state`), keep an album, then stop that
 server and reload.
 
+## Collaborators (`/projects`)
+
+People an admin added to an album (Collaborators in Manage) sign in at
+`/projects` with a one-time code to that address. If an admin signs in there,
+or a collaborator signs in on `/admin`, each is sent to their own side.
+`/projects` lists their albums. `/projects/<album id>` is the share player,
+fed by a token the session hands over (`/m/albums/:id/open`; never in the
+address bar, not remembered on the device, no "Send to another screen").
+They can't approve. With "can add links" they also get **Your deliverables**
+(`CollaboratorPanel.svelte`) above the tracks: name, https link, whole album or
+one track, each marked "visible to the client" or "shows once approved". On
+every player, collaborators' links show as extra buttons under the status
+strip (album) or on the track's card (track), with the collaborator's name.
+In admin, the Deliverables section lists them with a remove link, and the
+Player view previews them.
+
 ## Admin (`/admin`)
 
 The album list marks albums with client comments since the album was last

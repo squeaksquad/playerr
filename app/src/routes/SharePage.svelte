@@ -9,8 +9,14 @@
   import TrackList from "../components/TrackList.svelte";
   import Comments from "../components/Comments.svelte";
   import SavedOnDevice from "../components/SavedOnDevice.svelte";
+  import CollaboratorPanel from "../components/CollaboratorPanel.svelte";
+  import type { CollaboratorLink } from "$engine/engine.ts";
 
-  let { token, onnavigate }: { token: string; onnavigate: (to: string) => void } = $props();
+  // `member`: a signed-in collaborator's player (/projects/:albumId). The token behind it came from
+  // their session, so it isn't remembered on this device or sent to another screen.
+  let { token, onnavigate, member }: { token: string; onnavigate: (to: string) => void;
+    member?: { albumId: string; canAddLinks: boolean; email: string } } = $props();
+  const shareLabel = $derived(member ? `Collaborator · ${member.email}` : player.manifest?.share.label ?? "Shared for review");
 
   // A signed-in admin gets links back to the album's admin page and the album list; everyone else sees nothing.
   let isAdmin = $state(false);
@@ -39,7 +45,7 @@
     try {
       const m = await player.load(token, unlock);
       document.title = m.album ? `${m.album.title}${m.album.artist ? ` by ${m.album.artist}` : ""} · Playerr` : "Playerr";
-      rememberShare(`${location.origin}/s/${token}`, m.album?.title ?? "Shared audio");
+      if (!member) rememberShare(`${location.origin}/s/${token}`, m.album?.title ?? "Shared audio");
       status = "ready";
     } catch (e) {
       if ((e instanceof ApiError || e instanceof Error) && (e as { needsPassword?: boolean }).needsPassword) { status = "password"; error = unlock ? e.message : null; }
@@ -71,10 +77,11 @@
     const fresh = await api.manifest(token, unlock).catch(() => null);
     if (!fresh || !player.manifest) return;
     if (player.manifest.album && fresh.album) Object.assign(player.manifest.album, fresh.album);
+    player.manifest.my_links = fresh.my_links;
     player.manifest.can_approve_tracks = fresh.can_approve_tracks;
     for (const t of player.manifest.tracks) {
       const f = fresh.tracks.find((x) => x.id === t.id);
-      t.approval = f?.approval ?? null; t.deliverables_url = f?.deliverables_url ?? null; t.deliverables_pending = f?.deliverables_pending ?? false;
+      t.approval = f?.approval ?? null; t.deliverables_url = f?.deliverables_url ?? null; t.deliverables_pending = f?.deliverables_pending ?? false; t.links = f?.links ?? [];
     }
   }
   // Per-track approval (unlocks the track's own deliverables, if any): allowed until the album is approved.
@@ -131,13 +138,14 @@
       <div class="titleblock">
         {#if player.artworkUrl}<img class="art" src={player.artworkUrl} alt="" onerror={() => (player.artworkUrl = null)} />{/if}
         <div>
-        <div class="eyebrow wide">{player.manifest?.share.label ?? "Shared for review"}</div>
+        <div class="eyebrow wide">{shareLabel}</div>
         <h1>{player.manifest?.album?.title ?? "Untitled"}</h1>
         {#if player.manifest?.album?.artist}<div class="artist">{player.manifest.album.artist}</div>{/if}
         </div>
       </div>
       <div class="right">
-        {#if !isAdmin}<div class="eyebrow narrow">{player.manifest?.share.label ?? "Shared for review"}</div>{/if}
+        {#if !isAdmin}<div class="eyebrow narrow">{shareLabel}</div>{/if}
+        {#if member}<nav class="adminnav"><a href="/projects" onclick={(e) => { e.preventDefault(); onnavigate("/projects"); }}>Your projects</a></nav>{/if}
         {#if isAdmin}
           <nav class="adminnav">
             <a href="/admin" onclick={(e) => { e.preventDefault(); onnavigate("/admin"); }}>Albums</a>
@@ -146,7 +154,7 @@
             {/if}
           </nav>
         {/if}
-        <button class="btn small" onclick={() => (scanning = true)} title="Open this album on another screen by scanning the QR code it shows"><span class="long">Send to another screen</span><span class="short">Send to screen</span></button>
+        {#if !member}<button class="btn small" onclick={() => (scanning = true)} title="Open this album on another screen by scanning the QR code it shows"><span class="long">Send to another screen</span><span class="short">Send to screen</span></button>{/if}
         <div class="hints">space play · ← → seek 5 s · shift 30 s · 1–9 version · m mute</div>
       </div>
     </header>
@@ -155,6 +163,11 @@
     {#if scanning}<QrScanner onscan={onScan} onclose={() => (scanning = false)} />{/if}
     <main>
       <div class="left">
+        {#if member?.canAddLinks && !player.offline && player.manifest}
+          <CollaboratorPanel albumId={member.albumId} links={player.manifest.my_links ?? []} approved={!!player.manifest.album?.approval || !!player.manifest.album?.single && !!player.manifest.tracks[0]?.approval}
+            tracks={player.manifest.album?.single ? [] : player.manifest.tracks.map((t) => ({ id: t.id, title: t.title, approved: !!t.approval }))}
+            onchanged={(l: CollaboratorLink[]) => { if (player.manifest) player.manifest.my_links = l; void refreshApprovals(); }} />
+        {/if}
         <TrackList {player} {unlock} shareUrl={shareBase(token)} onapprove={approve} {approvals}
           onapprovetrack={trackApprovable ? approveTrack : undefined} onunapprovetrack={trackApprovable ? unapproveTrack : undefined}
           onnotifydeliverables={async (email, trackId) => { await api.notifyDeliverables(token, email, unlock, trackId); }} />

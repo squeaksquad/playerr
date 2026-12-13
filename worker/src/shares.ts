@@ -9,6 +9,7 @@ import { cors } from "hono/cors";
 import { makeZip, predictLength } from "client-zip";
 import { now, type AlbumRow, type TrackRow, type VersionRow } from "./db.ts";
 import { notifyApproval, notifyDeliverables, notifyTrackApproval } from "./notify.ts";
+import { albumLinks, type CollaboratorRow, type LinkRow } from "./collaborators.ts";
 import { wavSize, wavStream, wavSupported } from "./wav.ts";
 import { insertComment, listComments, MAX_AUTHOR, setResolved, validateComment, type CommentInput } from "./comments.ts";
 
@@ -17,6 +18,8 @@ export interface ShareRow {
   allow_download: number; download_format: "original" | "flac" | "both"; password_hash: string | null;
   expires_at: string | null; revoked_at: string | null; created_at: string;
   preview_title: string | null;
+  /** The share behind a signed-in collaborator's player (migration 0025): can't approve; never listed. */
+  collaborator_id?: string | null;
 }
 
 const enc = new TextEncoder();
@@ -164,8 +167,8 @@ export async function shareCard(env: Env, token: string): Promise<{ title: strin
   return { title: newest ? `${name} · ${newest.tag}` : name, description: fullDescription, artwork };
 }
 
-/** `via`: "zip" for a file sent inside a Download all zip (migration 0023). */
-export async function logEvent(env: Env, share: ShareRow, kind: "open" | "play" | "download" | "deliverables", versionId: string | null, ip: string | undefined, via: "zip" | null = null) {
+/** `via`: "zip" for a file sent inside a Download all zip (migration 0023), "link:<id>" for a collaborator's deliverables link. */
+export async function logEvent(env: Env, share: ShareRow, kind: "open" | "play" | "download" | "deliverables", versionId: string | null, ip: string | undefined, via: "zip" | `link:${string}` | null = null) {
   const ipHash = ip ? (await sha256Hex(`${ip}:${env.SHARE_SECRET}`)).slice(0, 32) : null;
   await env.DB.prepare("INSERT INTO events (share_id, kind, version_id, ip_hash, at, via) VALUES (?,?,?,?,?,?)")
     .bind(share.id, kind, versionId, ipHash, now(), via).run();
@@ -197,7 +200,7 @@ function deliverablesState(share: ShareRow, album: AlbumRow) {
     approval: downloads && approved ? { approved_at: album.approved_at, approved_by: album.approved_by } : null,
     // Approving doesn't wait for the deliverables link: the client can approve first, and ask to be emailed.
     // A single's track link can approve it too: the track is the whole release.
-    can_approve: downloads && !approved && (share.scope === "album" || !!album.single),
+    can_approve: downloads && !approved && !share.collaborator_id && (share.scope === "album" || !!album.single),
     /** No deliverables link yet: the page offers "email me when they're ready". */
     deliverables_pending: downloads && !album.deliverables_url,
   };
@@ -240,19 +243,30 @@ export async function manifest(env: Env, share: ShareRow) {
     ).bind(...vids).all<{ version_id: string; total: number; open: number }>()).results;
     for (const r of rows) counts.set(r.version_id, { total: r.total, open: r.open });
   }
+  // Collaborators' deliverables links: the album's once it's approved, a track's once that track is (downloads on).
+  const links = album ? await albumLinks(env, album.id) : [];
+  const shown = (l: (typeof links)[number]) => ({ id: l.id, label: l.label, url: l.url, by: l.by_name });
+  const collab = share.collaborator_id
+    ? await env.DB.prepare("SELECT * FROM collaborators WHERE id = ?").bind(share.collaborator_id).first<CollaboratorRow>() : null;
   return {
-    share: { id: share.id, scope: share.scope, label: share.label, allow_download: !!share.allow_download, download_format: share.download_format, expires_at: share.expires_at },
+    share: { id: share.id, scope: share.scope, label: share.label, allow_download: !!share.allow_download, download_format: share.download_format, expires_at: share.expires_at,
+      /** This is a collaborator's private link: their name and whether they may add links. */
+      collaborator: collab ? { name: collab.name, email: collab.email, can_add_links: !!collab.can_add_links } : null },
+    /** A collaborator's own links, whatever the approvals, for their panel. */
+    my_links: collab?.can_add_links ? links.filter((l) => l.collaborator_id === collab.id).map((l) => ({ id: l.id, track_id: l.track_id, label: l.label, url: l.url })) : [],
     album: album ? {
       id: album.id, slug: album.slug, title: album.title, artist: album.artist, has_artwork: !!album.artwork_key,
       single: !!album.single,
       ...deliverablesState(share, album),
+      links: share.allow_download && album.approved_at ? links.filter((l) => !l.track_id).map(shown) : [],
     } : null,
-    // Track approvals: shown on every link; a client can approve or take one back until the album is approved.
-    can_approve_tracks: !!album && !album.approved_at,
+    // Track approvals: shown on every link (not a collaborator's); a client can approve or take one back until the album is approved.
+    can_approve_tracks: !!album && !album.approved_at && !share.collaborator_id,
     tracks: tracks.map((t) => ({
       id: t.id, position: t.position, title: t.title,
       approval: t.approved_at ? { version_id: t.approved_version_id ?? null, approved_at: t.approved_at, approved_by: t.approved_by ?? null } : null,
       ...(album ? trackDeliverablesState(share, album, t) : { deliverables_url: null, deliverables_pending: false }),
+      links: share.allow_download && t.approved_at && album && !album.single ? links.filter((l) => l.track_id === t.id).map(shown) : [],
       versions: versions.filter((v) => v.track_id === t.id).map((v) => ({ ...publicVersion(v), comments: counts.get(v.id) ?? { total: 0, open: 0 } })),
     })),
   };
@@ -496,9 +510,23 @@ async function shareAlbum(env: Env, share: ShareRow): Promise<AlbumRow | null> {
 publicShare.get("/:token/deliverables", async (c) => {
   const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
   if (!r.ok) return c.json({ error: r.error }, r.status);
-  const trackId = c.req.query("track");
+  const trackId = c.req.query("track"), linkId = c.req.query("link");
   let url: string | null = null, versionId: string | null = null;
-  if (trackId) {
+  if (linkId) {
+    // A collaborator's link: shown under the same rules as the manifest's.
+    const l = await c.env.DB.prepare("SELECT * FROM deliverable_links WHERE id = ?").bind(linkId).first<LinkRow>();
+    const album = l ? await shareAlbum(c.env, r.share) : null;
+    if (l && album && l.album_id === album.id && r.share.allow_download) {
+      if (!l.track_id) url = album.approved_at ? l.url : null;
+      else {
+        const found = await trackInScope(c.env, r.share, l.track_id);
+        url = found && found.track.approved_at && !album.single ? l.url : null;
+        versionId = found?.track.approved_version_id ?? null;
+      }
+    }
+    if (url) { c.executionCtx.waitUntil(logEvent(c.env, r.share, "deliverables", versionId, c.req.header("cf-connecting-ip"), `link:${l!.id}`)); return new Response(null, { status: 302, headers: { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" } }); }
+    return c.json({ error: "the deliverables aren't available on this link" }, 404);
+  } else if (trackId) {
     // A track's own deliverables; the event carries the approved version, which names the track.
     const found = await trackInScope(c.env, r.share, trackId);
     url = found ? trackDeliverablesState(r.share, found.album, found.track).deliverables_url : null;
@@ -517,6 +545,7 @@ publicShare.get("/:token/deliverables", async (c) => {
 publicShare.post("/:token/approve", async (c) => {
   const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
   if (!r.ok) return c.json({ error: r.error }, r.status);
+  if (r.share.collaborator_id) return c.json({ error: "a collaborator's link can't approve" }, 403);
   const album = await shareAlbum(c.env, r.share);
   if (!album) return c.json({ error: "not found" }, 404);
   if (r.share.scope !== "album" && !album.single) return c.json({ error: "approve from a link to the whole album" }, 403);
@@ -604,6 +633,7 @@ publicShare.post("/:token/tracks/:trackId/approve", async (c) => {
   const found = await trackInScope(c.env, r.share, c.req.param("trackId"));
   if (!found) return c.json({ error: "not found" }, 404);
   if (found.album.approved_at) return c.json({ error: "the album is already approved" }, 409);
+  if (r.share.collaborator_id) return c.json({ error: "a collaborator's link can't approve" }, 403);
   const body = await c.req.json<{ name?: string; version_id?: string }>().catch(() => ({} as { name?: string; version_id?: string }));
   const name = (body.name ?? "").trim();
   if (!name) return c.json({ error: "name is required" }, 400);
@@ -618,8 +648,9 @@ publicShare.post("/:token/tracks/:trackId/approve", async (c) => {
     c.executionCtx.waitUntil(Promise.all([notifyApproval(c.env, found.album.id), notifyDeliverables(c.env, found.album.id)]));
   // A track with its own deliverables link (a single from the album): anyone who asked for it can
   // now be emailed, and the collaborators hear of the approval (not again for a change of version).
-  else if (found.track.deliverables_url) c.executionCtx.waitUntil(Promise.all([
-    notifyDeliverables(c.env, found.album.id), found.track.approved_at ? null : notifyTrackApproval(c.env, found.track.id)]));
+  else if (found.track.deliverables_url || await c.env.DB.prepare("SELECT 1 FROM deliverable_links WHERE track_id = ? LIMIT 1").bind(found.track.id).first())
+    c.executionCtx.waitUntil(Promise.all([
+      found.track.deliverables_url ? notifyDeliverables(c.env, found.album.id) : null, found.track.approved_at ? null : notifyTrackApproval(c.env, found.track.id)]));
   const fresh = await c.env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(found.track.id).first<TrackRow>();
   return c.json({ approval: trackApproval(fresh!) });
 });
@@ -630,6 +661,7 @@ publicShare.delete("/:token/tracks/:trackId/approve", async (c) => {
   const found = await trackInScope(c.env, r.share, c.req.param("trackId"));
   if (!found) return c.json({ error: "not found" }, 404);
   if (found.album.approved_at) return c.json({ error: "the album is already approved; ask your engineer to change it" }, 409);
+  if (r.share.collaborator_id) return c.json({ error: "a collaborator's link can't approve" }, 403);
   await c.env.DB.prepare("UPDATE tracks SET approved_at = NULL, approved_by = NULL, approved_version_id = NULL, approved_share_id = NULL WHERE id = ?")
     .bind(found.track.id).run();
   return c.json({ approval: null });

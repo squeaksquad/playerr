@@ -135,7 +135,7 @@ function commentsEmail(env: Env, rows: CommentLine[], approvals: TrackApprovalLi
 // ---- downloads --------------------------------------------------------------
 
 interface DownloadLine extends Numbered { album_id: string; album: string; track: string; version_number: number; label: string | null; scope: string; at: string; via: string | null; ip_hash: string | null }
-interface DeliverablesLine { album_id: string; album: string; label: string | null; at: string; ip_hash: string | null; track: string | null }
+interface DeliverablesLine { album_id: string; album: string; label: string | null; at: string; ip_hash: string | null; track: string | null; link: string | null; link_by: string | null }
 
 async function downloadsSince(db: D1Database, since: string, until: string): Promise<DownloadLine[]> {
   return (await db.prepare(
@@ -149,9 +149,10 @@ async function downloadsSince(db: D1Database, since: string, until: string): Pro
 /** Opens of an album's deliverables link, or a track's (the event's version names it), through /s/:token/deliverables. */
 async function deliverablesSince(db: D1Database, since: string, until: string): Promise<DeliverablesLine[]> {
   return (await db.prepare(
-    `SELECT a.id AS album_id, a.title AS album, s.label, e.at, e.ip_hash, t.title AS track
+    `SELECT a.id AS album_id, a.title AS album, s.label, e.at, e.ip_hash, t.title AS track, dl.label AS link, COALESCE(co.name, co.email) AS link_by
        FROM events e JOIN shares s ON s.id = e.share_id
        LEFT JOIN versions v ON v.id = e.version_id LEFT JOIN tracks t ON t.id = v.track_id
+       LEFT JOIN deliverable_links dl ON e.via = 'link:' || dl.id LEFT JOIN collaborators co ON co.id = dl.collaborator_id
        JOIN albums a ON a.id = CASE WHEN s.scope = 'album' THEN s.scope_id ELSE (SELECT album_id FROM tracks WHERE id = s.scope_id) END
       WHERE e.kind = 'deliverables' AND e.at > ? AND e.at <= ?
       ORDER BY a.title, e.at LIMIT 200`,
@@ -175,14 +176,15 @@ function downloadsEmail(env: Env, rows: DownloadLine[], opens: DeliverablesLine[
     lines.push("", `${title}  ${albumUrl(env, id)}`);
     html += `<h3 style="margin:18px 0 6px;font-size:15px"><a href="${esc(albumUrl(env, id))}" style="color:#0f766e">${esc(title)}</a></h3><ul style="padding-left:18px;margin:0">`;
     // Deliverables opens, one line per link and track (or the album's).
-    const byLink = new Map<string, { label: string | null; track: string | null; count: number; ips: Set<string | null> }>();
+    const byLink = new Map<string, { label: string | null; track: string | null; link: string | null; link_by: string | null; count: number; ips: Set<string | null> }>();
     for (const o of opens.filter((o) => o.album_id === id)) {
-      const key = `${o.label ?? ""}|${o.track ?? ""}`;
-      const g = byLink.get(key) ?? { label: o.label, track: o.track, count: 0, ips: new Set() };
+      const key = `${o.label ?? ""}|${o.track ?? ""}|${o.link ?? ""}`;
+      const g = byLink.get(key) ?? { label: o.label, track: o.track, link: o.link, link_by: o.link_by, count: 0, ips: new Set() };
       g.count++; g.ips.add(o.ip_hash); byLink.set(key, g);
     }
     for (const g of byLink.values()) {
-      const text = `Opened ${g.track ? `“${g.track}” deliverables` : "the album deliverables"}${times(g.count)} via “${g.label || "Untitled link"}”${networks(g.ips)}`;
+      const what = g.link ? `“${g.link}”${g.link_by ? ` (${g.link_by})` : ""}${g.track ? ` for “${g.track}”` : ""}` : g.track ? `“${g.track}” deliverables` : "the album deliverables";
+      const text = `Opened ${what}${times(g.count)} via “${g.label || "Untitled link"}”${networks(g.ips)}`;
       lines.push(`- ${text}`);
       html += `<li style="color:#0f766e"><strong>${esc(text)}</strong></li>`;
     }
@@ -210,8 +212,8 @@ function downloadsEmail(env: Env, rows: DownloadLine[], opens: DeliverablesLine[
 /** Email every admin who wants approvals, and the album's collaborators. Called (in waitUntil) when a client approves an album. */
 export async function notifyApproval(env: Env, albumId: string): Promise<void> {
   const a = await env.DB.prepare(
-    "SELECT a.id, a.title, a.artist, a.approved_by, a.approved_at, a.deliverables_url, a.collaborators, s.label FROM albums a LEFT JOIN shares s ON s.id = a.approved_share_id WHERE a.id = ?",
-  ).bind(albumId).first<{ id: string; title: string; artist: string | null; approved_by: string | null; approved_at: string | null; deliverables_url: string | null; collaborators: string | null; label: string | null }>();
+    "SELECT a.id, a.title, a.artist, a.approved_by, a.approved_at, a.deliverables_url, s.label FROM albums a LEFT JOIN shares s ON s.id = a.approved_share_id WHERE a.id = ?",
+  ).bind(albumId).first<{ id: string; title: string; artist: string | null; approved_by: string | null; approved_at: string | null; deliverables_url: string | null; label: string | null }>();
   if (!a?.approved_at) return;
   const waiting = a.deliverables_url ? 0 : ((await env.DB.prepare("SELECT COUNT(*) AS n FROM deliverables_requests WHERE album_id = ? AND notified_at IS NULL").bind(a.id).first<{ n: number }>())?.n ?? 0);
   const next = a.deliverables_url
@@ -225,40 +227,114 @@ export async function notifyApproval(env: Env, albumId: string): Promise<void> {
   const html = `<p><strong>${esc(who)}</strong> approved <a href="${esc(albumUrl(env, a.id))}" style="color:#0f766e">“${esc(a.title)}”</a>${a.artist ? ` by ${esc(a.artist)}` : ""}${esc(via)}.</p><p>${esc(next)}</p>`;
   const admins = new Set(to.map((r) => r.email.toLowerCase()));
   // Collaborators on the album: the same news without the admin links (they can't sign in).
-  const collab = parseCollaborators(a.collaborators).filter((e) => !admins.has(e));
+  const collab = (await collaboratorEmails(env, a.id)).filter((e) => !admins.has(e));
   const name = `“${a.title}”${a.artist ? ` by ${a.artist}` : ""}`;
   const why = "You're getting this because you're listed as a collaborator on this album.";
-  const cLines = [`${who} approved ${name}.`, "", why];
-  const cHtml = `<p><strong>${esc(who)}</strong> approved <strong>${esc(name)}</strong>.</p><p style="color:#6b7280;font-size:12px">${esc(why)}</p>`;
+  const ask = await promptable(env, a.id, null);
+  const collabMail = (e: string) => {
+    const p = ask.has(e) ? prompt(ask.get(e)!, "the album") : null;
+    return send(env, e, subject, [`${who} approved ${name}.`, ...(p ? ["", p.line] : []), "", why],
+      `<p><strong>${esc(who)}</strong> approved <strong>${esc(name)}</strong>.</p>${p?.html ?? ""}<p style="color:#6b7280;font-size:12px">${esc(why)}</p>`, true);
+  };
   await Promise.all([
     ...to.map((r) => send(env, r.email, subject, lines, html)),
-    ...collab.map((e) => send(env, e, subject, cLines, cHtml, true)),
+    ...collab.map(collabMail),
   ]);
 }
 
-/** A client approved a track that has its own deliverables (a single from the album): tell the
+/** A client approved a track that has its own deliverables (a single from the album: the engineer's
+ *  link or a collaborator's): tell the
  *  album's collaborators right away, as for an album approval. Admins see it in their digest. */
 export async function notifyTrackApproval(env: Env, trackId: string): Promise<void> {
   const t = await env.DB.prepare(
-    `SELECT t.title AS track, t.approved_by, t.approved_at, t.deliverables_url, a.title AS album, a.artist, a.collaborators, s.label
+    `SELECT t.title AS track, t.approved_by, t.approved_at, t.album_id, a.title AS album, a.artist, s.label,
+            (t.deliverables_url IS NOT NULL OR EXISTS (SELECT 1 FROM deliverable_links l WHERE l.track_id = t.id)) AS own
        FROM tracks t JOIN albums a ON a.id = t.album_id LEFT JOIN shares s ON s.id = t.approved_share_id WHERE t.id = ?`,
-  ).bind(trackId).first<{ track: string; approved_by: string | null; approved_at: string | null; deliverables_url: string | null; album: string; artist: string | null; collaborators: string | null; label: string | null }>();
-  if (!t?.approved_at || !t.deliverables_url) return;
-  const to = parseCollaborators(t.collaborators);
+  ).bind(trackId).first<{ track: string; approved_by: string | null; approved_at: string | null; album_id: string; album: string; artist: string | null; label: string | null; own: number }>();
+  if (!t?.approved_at || !t.own) return;
+  const to = await collaboratorEmails(env, t.album_id);
   if (!to.length) return;
+  const ask = await promptable(env, t.album_id, trackId);
   const who = t.approved_by ?? "The client";
   const from = `“${t.album}”${t.artist ? ` by ${t.artist}` : ""}`;
   const why = "You're getting this because you're listed as a collaborator on this album.";
   const subject = `${who} approved “${t.track}”`;
-  const lines = [`${who} approved “${t.track}” from ${from}.`, "", why];
-  const html = `<p><strong>${esc(who)}</strong> approved <strong>“${esc(t.track)}”</strong> from ${esc(from)}.</p><p style="color:#6b7280;font-size:12px">${esc(why)}</p>`;
-  await Promise.all(to.map((e) => send(env, e, subject, lines, html, true)));
+  await Promise.all(to.map((e) => {
+    const p = ask.has(e) ? prompt(ask.get(e)!, `“${t.track}”`) : null;
+    return send(env, e, subject, [`${who} approved “${t.track}” from ${from}.`, ...(p ? ["", p.line] : []), "", why],
+      `<p><strong>${esc(who)}</strong> approved <strong>“${esc(t.track)}”</strong> from ${esc(from)}.</p>${p?.html ?? ""}<p style="color:#6b7280;font-size:12px">${esc(why)}</p>`, true);
+  }));
 }
 
-/** An album's collaborators column (a JSON array), tolerant of NULL or a bad value. */
-export function parseCollaborators(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter((e): e is string => typeof e === "string") : []; } catch { return []; }
+/** The album's collaborator addresses (migration 0025). */
+async function collaboratorEmails(env: Env, albumId: string): Promise<string[]> {
+  return (await env.DB.prepare("SELECT email FROM collaborators WHERE album_id = ?").bind(albumId).all<{ email: string }>()).results.map((r) => r.email);
+}
+
+/** Collaborators who may add links and haven't for this album (trackId null) or this track:
+ *  the approval email asks them to add their deliverables. */
+async function promptable(env: Env, albumId: string, trackId: string | null): Promise<Map<string, string>> {
+  const rows = (await env.DB.prepare(
+    `SELECT c.email FROM collaborators c WHERE c.album_id = ? AND c.can_add_links = 1
+       AND NOT EXISTS (SELECT 1 FROM deliverable_links l WHERE l.collaborator_id = c.id AND l.track_id IS ?)`,
+  ).bind(albumId, trackId).all<{ email: string }>()).results;
+  return new Map(rows.map((r) => [r.email, projectUrl(env, albumId)]));
+}
+function prompt(url: string, what: string) {
+  const line = `Add your deliverables for ${what} (multitracks, stems) here, and they'll show up next to the others: ${url}`;
+  return { line, html: `<p>Add your deliverables for ${esc(what)} (multitracks, stems) and they'll show up next to the others.</p><p><a href="${esc(url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px">Add your deliverables</a></p>` };
+}
+
+/** A collaborator's link is up and visible to clients: tell the album's other collaborators
+ *  (the artist and management, if they're listed) with the link itself. */
+export async function notifyLinkLive(env: Env, linkId: string): Promise<void> {
+  const l = await env.DB.prepare(
+    `SELECT l.label, l.url, l.track_id, l.collaborator_id, l.album_id, a.title AS album, a.artist, a.approved_at, a.single, t.title AS track, t.approved_at AS track_approved,
+            COALESCE(c.name, c.email) AS who
+       FROM deliverable_links l JOIN albums a ON a.id = l.album_id JOIN collaborators c ON c.id = l.collaborator_id LEFT JOIN tracks t ON t.id = l.track_id
+      WHERE l.id = ?`,
+  ).bind(linkId).first<{ label: string; url: string; track_id: string | null; collaborator_id: string; album_id: string; album: string; artist: string | null; approved_at: string | null; single: number; track: string | null; track_approved: string | null; who: string }>();
+  if (!l) return;
+  const live = l.track_id ? !!l.track_approved && !l.single : !!l.approved_at;
+  if (!live) return;
+  const to = (await env.DB.prepare("SELECT email FROM collaborators WHERE album_id = ? AND id <> ?").bind(l.album_id, l.collaborator_id).all<{ email: string }>()).results;
+  const what = l.track ? `“${l.track}” (from “${l.album}”${l.artist ? ` by ${l.artist}` : ""})` : `“${l.album}”${l.artist ? ` by ${l.artist}` : ""}`;
+  const why = "You're getting this because you're listed as a collaborator on this album.";
+  const subject = `${l.label} for “${l.track ?? l.album}” is ready`;
+  const lines = [`${l.who} added “${l.label}” for ${what}:`, l.url, "", why];
+  const html = `<p><strong>${esc(l.who)}</strong> added “${esc(l.label)}” for <strong>${esc(what)}</strong>.</p><p><a href="${esc(l.url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px">Open “${esc(l.label)}”</a></p><p style="color:#6b7280;font-size:12px">${esc(why)}</p>`;
+  await Promise.all(to.map((r) => send(env, r.email, subject, lines, html, true)));
+}
+
+const projectUrl = (env: Env, albumId: string) => new URL(`/projects/${albumId}`, env.PUBLIC_BASE_URL).toString();
+
+/** Tell a collaborator they were added (or may now add links), and how to sign in. */
+export async function notifyCollaboratorInvite(env: Env, c: { album_id: string; email: string; can_add_links: number }): Promise<boolean> {
+  const a = await env.DB.prepare("SELECT title, artist FROM albums WHERE id = ?").bind(c.album_id).first<{ title: string; artist: string | null }>();
+  if (!a) return false;
+  const name = `“${a.title}”${a.artist ? ` by ${a.artist}` : ""}`;
+  const url = projectUrl(env, c.album_id);
+  const can = c.can_add_links
+    ? "Sign in with this email address to listen and to add your own deliverables links (multitracks or stems, for the whole album or one track). The client sees them next to the other deliverables once the album, or that track, is approved."
+    : "Sign in with this email address to listen. You'll also get an email when it's approved.";
+  const lines = [`You've been added as a collaborator on ${name}.`, "", can, "", url, "", "Signing in sends a one-time code to this address; there's no password."];
+  const html = `<p>You've been added as a collaborator on <strong>${esc(name)}</strong>.</p><p>${esc(can)}</p>`
+    + `<p><a href="${esc(url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px">Open in Playerr</a></p>`
+    + `<p style="color:#6b7280;font-size:12px">Signing in sends a one-time code to this address; there's no password.</p>`;
+  return send(env, c.email, `${c.can_add_links ? "Add your deliverables" : "You're on"}: ${a.title}`, lines, html, true);
+}
+
+/** A collaborator added, changed or removed one of their links: tell the admins who get approvals. */
+export async function notifyLinkChange(env: Env, albumId: string, who: string, what: "added" | "changed" | "removed", label: string, track: string | null, url: string | null): Promise<void> {
+  const a = await env.DB.prepare("SELECT id, title FROM albums WHERE id = ?").bind(albumId).first<{ id: string; title: string }>();
+  if (!a) return;
+  const to = (await env.DB.prepare("SELECT email FROM notification_prefs WHERE approvals = 1").all<{ email: string }>()).results;
+  const where = track ? `“${track}”` : "the whole album";
+  const subject = `${who} ${what} “${label}” on “${a.title}”`;
+  const lines = [`${who} ${what} the deliverables link “${label}” for ${where} on “${a.title}”.${url && what !== "removed" ? `\n${url}` : ""}`, "", albumUrl(env, a.id)];
+  const html = `<p><strong>${esc(who)}</strong> ${what} the deliverables link “${esc(label)}” for ${esc(where)} on <a href="${esc(albumUrl(env, a.id))}" style="color:#0f766e">“${esc(a.title)}”</a>.</p>`
+    + (url && what !== "removed" ? `<p><a href="${esc(url)}" style="color:#0f766e">${esc(url)}</a></p>` : "");
+  await Promise.all(to.map((r) => send(env, r.email, subject, lines, html)));
 }
 
 // ---- deliverables ready (to clients who asked) --------------------------------

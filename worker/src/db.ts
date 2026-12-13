@@ -8,7 +8,7 @@ export interface AlbumRow {
   /** 1 (default): `single` follows the track count (exactly one track); 0: the admin set it. */
   single_auto?: number;
   approved_at: string | null; approved_by: string | null; approved_share_id: string | null; comments_seen_at: string | null;
-  /** JSON array of addresses emailed when the album is approved (migration 0022). */
+  /** Unused since migration 0025 moved collaborators to their own table (was a JSON list, 0022). */
   collaborators?: string | null;
   created_at: string; updated_at: string;
 }

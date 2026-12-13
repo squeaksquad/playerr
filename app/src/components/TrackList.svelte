@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Player } from "../lib/player.svelte.ts";
-  import type { TrackApproval } from "$engine/engine.ts";
+  import type { SharedLink, TrackApproval } from "$engine/engine.ts";
   import { samplesToClock, db, kHz, versionName } from "../lib/format.ts";
   import Icon from "./Icon.svelte";
   import VersionSwitch from "./VersionSwitch.svelte";
@@ -9,12 +9,13 @@
   // `unlock` is the password-share proof; a plain link can't send it as a header, so it goes in the query.
   // `shareUrl` (the share page passes it) enables the album zip.
   // `deliverablesUrl`: the admin player passes the album's own link (it has no share manifest),
-  // and `trackDeliverables` each track's own link, by track id.
+  // and `trackDeliverables` each track's own link, by track id, and `sharedLinks` the collaborators' links.
   // `onapprove` (share page): approving the album unlocks the deliverables link.
   // Per-track approval: `approvals` by track id; `onapprovetrack`/`onunapprovetrack` given when
   // this viewer may change them (the share page until the album is approved; the admin always).
-  let { player, unlock, shareUrl, deliverablesUrl, trackDeliverables, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, albumApproval = null, onsetapproved }: {
+  let { player, unlock, shareUrl, deliverablesUrl, trackDeliverables, sharedLinks, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, albumApproval = null, onsetapproved }: {
     player: Player; unlock?: string; shareUrl?: string; deliverablesUrl?: string | null; trackDeliverables?: Record<string, string | null | undefined>;
+    sharedLinks?: { album: SharedLink[]; tracks: Record<string, SharedLink[]> };
     onapprove?: (name: string) => Promise<void>;
     approvals?: Record<string, TrackApproval | null | undefined>;
     onapprovetrack?: (trackId: string, versionId: string, name: string) => Promise<void>;
@@ -52,6 +53,11 @@
   // On a share page the button goes through the Worker (logs the open, then redirects); the admin's preview links straight.
   const trackDelivHref = (tid: string, url: string) =>
     shareUrl && !trackDeliverables ? `${shareUrl}/deliverables?track=${encodeURIComponent(tid)}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ""}` : url;
+  // Collaborators' links (multitracks from the mix engineer, say): the manifest's, or the admin preview's.
+  const albumLinks = $derived(player.offline ? [] : sharedLinks ? sharedLinks.album : player.manifest?.album?.links ?? []);
+  const trackLinks = (tid: string | null): SharedLink[] => (!tid || player.offline ? [] : sharedLinks ? sharedLinks.tracks[tid] ?? [] : manifestTrack(tid)?.links ?? []);
+  const linkHref = (l: SharedLink) => (shareUrl && !sharedLinks ? `${shareUrl}/deliverables?link=${encodeURIComponent(l.id)}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ""}` : l.url);
+  const linkTitle = (l: SharedLink) => `Opens ${l.label}${l.by ? ` from ${l.by}` : ""}${hostOf(l.url)} in a new tab`;
   const trackPending = (tid: string | null) => !!onnotifydeliverables && !player.offline && !!manifestTrack(tid)?.deliverables_pending;
   let trackNotifyFor = $state<string | null>(null), trackNotifyEmail = $state(""), trackNotifyBusy = $state(false), trackNotifyError = $state<string | null>(null);
   let trackNotified = $state<Record<string, string>>({});
@@ -191,6 +197,11 @@
       {/if}
     </div>
   {/if}
+  {#if albumLinks.length}
+    <div class="xlinks">
+      {#each albumLinks as l (l.id)}<a class="btn small" href={linkHref(l)} target="_blank" rel="noopener noreferrer" title={linkTitle(l)}><Icon name="download" size={15} /> {l.label}{#if l.by}<span class="by"> · {l.by}</span>{/if}</a>{/each}
+    </div>
+  {/if}
   {#if approving}
     <form class="card approve" onsubmit={confirmApprove}>
       <p><strong>Approve “{album?.title}”?</strong> {trackIds.length > 1 ? `This approves every track${approvedCount < trackIds.length ? ` (the ${trackIds.length - approvedCount} not yet approved at their newest version)` : ""} and tells` : "This tells"} your engineer {album?.single ? "it's" : "the album is"} final{album?.deliverables_pending ? ". The deliverables aren't up yet; you can get an email when they are" : ", which unlocks the full deliverables"}. If anything needs to change after this, contact them directly.</p>
@@ -274,9 +285,14 @@
           </div>
           {#if tid && ap}
             {@const tUrl = trackDelivUrl(tid)}
-            {#if tUrl}
-              <div class="tdeliv"><a class="btn small primary" href={trackDelivHref(tid, tUrl)} target="_blank" rel="noopener noreferrer" title="Opens this track's deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{hostOf(tUrl)}</a></div>
-            {:else if trackPending(tid)}
+            {@const tLinks = trackLinks(tid)}
+            {#if tUrl || tLinks.length}
+              <div class="tdeliv">
+                {#if tUrl}<a class="btn small primary" href={trackDelivHref(tid, tUrl)} target="_blank" rel="noopener noreferrer" title="Opens this track's deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{hostOf(tUrl)}</a>{/if}
+                {#each tLinks as l (l.id)}<a class="btn small" href={linkHref(l)} target="_blank" rel="noopener noreferrer" title={linkTitle(l)}><Icon name="download" size={15} /> {l.label}{#if l.by}<span class="by"> · {l.by}</span>{/if}</a>{/each}
+              </div>
+            {/if}
+            {#if !tUrl && trackPending(tid)}
               <div class="tdeliv">
                 {#if trackNotifyFor === tid}
                   <form class="notifyform" onsubmit={(e) => submitTrackNotify(e, tid)}>
@@ -319,6 +335,8 @@
 </section>
 
 <style>
+  .xlinks { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin: -2px 0 12px; }
+  .xlinks .by, .tdeliv .by { color: var(--muted); font-weight: 400; }
   .tdeliv { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; }
   .tdeliv .notifyform { flex: 1 1 100%; }
   .approve { padding: 14px 16px; margin: 0 0 12px; display: grid; gap: 10px; }

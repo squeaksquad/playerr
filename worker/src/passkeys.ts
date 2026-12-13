@@ -21,7 +21,7 @@ import {
   type AuthenticationResponseJSON, type RegistrationResponseJSON, type AuthenticatorTransport,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
-import { createSession, endSession, sessionCookie, verifyAccessJwt, type AdminVars } from "./auth.ts";
+import { createMemberSession, createSession, endMemberSession, endSession, MEMBER_COOKIE, sessionCookie, verifyAccessJwt, type AdminVars } from "./auth.ts";
 
 interface PasskeyRow { id: string; public_key: string; counter: number; transports: string | null; name: string; created_by: string; created_at: string; last_used_at: string | null; email: string | null }
 
@@ -29,6 +29,10 @@ const normEmail = (e: unknown) => (typeof e === "string" ? e.trim().toLowerCase(
 const looksLikeEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length <= 254;
 async function isAdminEmail(db: D1Database, email: string): Promise<boolean> {
   return !!(await db.prepare("SELECT 1 FROM admin_users WHERE email = ?").bind(email).first());
+}
+/** A collaborator on some album (migration 0025): may sign in, but only to /projects. */
+async function isCollaboratorEmail(db: D1Database, email: string): Promise<boolean> {
+  return !!(await db.prepare("SELECT 1 FROM collaborators WHERE email = ? LIMIT 1").bind(email).first());
 }
 /** WebAuthn user handle for an email: 16 bytes of its SHA-256, so it's stable and not the address itself. */
 async function userIdFor(email: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -113,7 +117,9 @@ auth.post("/login/verify", async (c) => {
 
 auth.post("/logout", async (c) => {
   await endSession(c.env.DB, c.req.header("cookie"));
+  await endMemberSession(c.env.DB, c.req.header("cookie"));
   c.header("set-cookie", sessionCookie(c.env.PUBLIC_BASE_URL, "", 0));
+  c.header("set-cookie", sessionCookie(c.env.PUBLIC_BASE_URL, "", 0, MEMBER_COOKIE), { append: true });
   return c.json({ ok: true });
 });
 
@@ -170,6 +176,8 @@ auth.post("/device/:code", async (c) => {
 // ---- a one-time code by email ---------------------------------------------------
 // Six digits to an admin address, ten minutes, five tries, at most one email a
 // minute per address. Unknown addresses get the same answer and no email.
+// A collaborator's address (not an admin's) gets a code too, and signs in as a
+// collaborator: a separate session that only opens /m and /projects.
 
 const EMAIL_CODE_MS = 10 * 60 * 1000;
 const codeHash = (env: Env, email: string, code: string) => sha256(`${email}:${code}:${env.SHARE_SECRET}`);
@@ -179,7 +187,7 @@ auth.post("/email/start", async (c) => {
   const email = normEmail(body.email);
   if (!looksLikeEmail(email)) return c.json({ error: "enter an email address" }, 400);
   const sent = { ok: true, message: "If that address can sign in here, a code is on its way." };
-  if (!(await isAdminEmail(c.env.DB, email))) return c.json(sent);
+  if (!(await isAdminEmail(c.env.DB, email)) && !(await isCollaboratorEmail(c.env.DB, email))) return c.json(sent);
   const prev = await c.env.DB.prepare("SELECT sent_at FROM admin_email_codes WHERE email = ?").bind(email).first<{ sent_at: string }>();
   if (prev && Date.now() - Date.parse(prev.sent_at) < 60_000) return c.json(sent);
   const mailer = (c.env as Env & { EMAIL?: SendEmail }).EMAIL;
@@ -216,6 +224,11 @@ auth.post("/email/verify", async (c) => {
     return c.json({ error: row.attempts >= 4 ? "too many wrong codes; ask for a new one" : "that code isn't right" }, 401);
   }
   await c.env.DB.prepare("DELETE FROM admin_email_codes WHERE email = ?").bind(email).run();
+  if (!(await isAdminEmail(c.env.DB, email))) {
+    if (!(await isCollaboratorEmail(c.env.DB, email))) return c.json({ error: "this address can't sign in here" }, 403);
+    c.header("set-cookie", await createMemberSession(c.env.DB, c.env.PUBLIC_BASE_URL, email));
+    return c.json({ member: email });
+  }
   c.header("set-cookie", await createSession(c.env.DB, c.env.PUBLIC_BASE_URL, email, null, "email"));
   return c.json({ admin: email });
 });

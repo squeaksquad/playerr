@@ -81,9 +81,9 @@ export function readCookie(header: string | undefined, name: string): string | n
   return new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(header ?? "")?.[1] ?? null;
 }
 /** `base` is PUBLIC_BASE_URL: Secure unless it is plain-http localhost (wrangler dev reports the production URL on requests). */
-export function sessionCookie(base: string, value: string, maxAgeSeconds: number): string {
+export function sessionCookie(base: string, value: string, maxAgeSeconds: number, name = SESSION_COOKIE): string {
   const secure = new URL(base).protocol === "https:" ? "; Secure" : "";
-  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${secure}`;
+  return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${secure}`;
 }
 
 /** Create a session and return the Set-Cookie value for it. */
@@ -120,6 +120,39 @@ async function checkSession(db: D1Database, url: string, cookieHeader: string | 
   const expires = new Date(now + SESSION_DAYS * 864e5).toISOString();
   await db.prepare("UPDATE admin_sessions SET last_seen_at = ?, expires_at = ? WHERE id_hash = ?").bind(new Date(now).toISOString(), expires, hash).run();
   return { admin: row.admin, via, refresh: sessionCookie(url, value, SESSION_DAYS * 86400) };
+}
+
+// ---- collaborator sessions -------------------------------------------------------
+// A collaborator (an album's collaborators row, not an admin) signs in by email
+// code too, but gets a different cookie backed by a different table, so the
+// admin checks above can never accept it. It only opens /m (src/members.ts).
+
+export const MEMBER_COOKIE = "playerr_member";
+
+export async function createMemberSession(db: D1Database, url: string, email: string): Promise<string> {
+  const value = randomB64url(32);
+  const at = new Date();
+  await db.prepare("INSERT INTO member_sessions (id_hash, email, created_at, expires_at, last_seen_at) VALUES (?,?,?,?,?)")
+    .bind(await sha256HexOf(value), email, at.toISOString(), new Date(at.getTime() + SESSION_DAYS * 864e5).toISOString(), at.toISOString()).run();
+  return sessionCookie(url, value, SESSION_DAYS * 86400, MEMBER_COOKIE);
+}
+
+export async function endMemberSession(db: D1Database, cookieHeader: string | undefined): Promise<void> {
+  const value = readCookie(cookieHeader, MEMBER_COOKIE);
+  if (value) await db.prepare("DELETE FROM member_sessions WHERE id_hash = ?").bind(await sha256HexOf(value)).run();
+}
+
+/** The signed-in collaborator's email, or null; extended like admin sessions (returns the new cookie). */
+export async function checkMemberSession(db: D1Database, url: string, cookieHeader: string | undefined): Promise<{ email: string; refresh: string | null } | null> {
+  const value = readCookie(cookieHeader, MEMBER_COOKIE);
+  if (!value) return null;
+  const hash = await sha256HexOf(value);
+  const row = await db.prepare("SELECT email, expires_at, last_seen_at FROM member_sessions WHERE id_hash = ?").bind(hash).first<{ email: string; expires_at: string; last_seen_at: string }>();
+  const now = Date.now();
+  if (!row || Date.parse(row.expires_at) < now) return null;
+  if (now - Date.parse(row.last_seen_at) < 864e5) return { email: row.email, refresh: null };
+  await db.prepare("UPDATE member_sessions SET last_seen_at = ?, expires_at = ? WHERE id_hash = ?").bind(new Date(now).toISOString(), new Date(now + SESSION_DAYS * 864e5).toISOString(), hash).run();
+  return { email: row.email, refresh: sessionCookie(url, value, SESSION_DAYS * 86400, MEMBER_COOKIE) };
 }
 
 export type AdminVars = { admin: string; via: string };

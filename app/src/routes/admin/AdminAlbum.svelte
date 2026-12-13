@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { admin, type AlbumDetail, type Share, type Track, type Version } from "../../lib/admin-api.ts";
+  import { admin, type AlbumDetail, type Collaborator, type CollaboratorLinkRow, type Share, type Track, type Version } from "../../lib/admin-api.ts";
   import { db, kHz, samplesToClock, versionName, bytes } from "../../lib/format.ts";
   import Icon from "../../components/Icon.svelte";
   import UploadZone from "../../components/UploadZone.svelte";
@@ -131,21 +131,31 @@
       flash(url ? "Deliverables link saved. Links that allow downloads now show “Download deliverables”." : "Deliverables link removed.");
     } catch (e) { error = (e as Error).message; }
   }
-  // ---- collaborators (also emailed when the album is approved) ----
-  const collaborators = $derived.by(() => { try { const v = JSON.parse(album?.collaborators ?? "[]"); return Array.isArray(v) ? (v as string[]) : []; } catch { return []; } });
-  let collaboratorDraft = $state("");
-  async function saveCollaborators(list: string[], added?: string) {
+  // ---- collaborators: emailed on approvals, sign in at /projects to listen, optionally add deliverables links ----
+  const collaborators = $derived(album?.collaborators ?? []);
+  const collabLinks = $derived(album?.collaborator_links ?? []);
+  let collabEmail = $state(""), collabName = $state(""), collabCanAdd = $state(false);
+  let namingCollab = $state<string | null>(null), collabNameDraft = $state("");
+  async function collabCall(p: Promise<{ collaborators: Collaborator[]; collaborator_links: CollaboratorLinkRow[] }>, done?: string) {
+    try { const r = await p; if (album) album = { ...album, ...r }; if (done) flash(done); return true; }
+    catch (e) { error = (e as Error).message; return false; }
+  }
+  async function addCollaborator() {
     if (!album) return;
-    try {
-      const a = await admin.updateAlbum(album.id, { collaborators: list });
-      album = { ...album, ...a }; collaboratorDraft = "";
-      flash(added ? `${added} will be emailed when this album is approved.` : "Collaborator removed.");
-    } catch (e) { error = (e as Error).message; }
+    const email = collabEmail.trim();
+    if (await collabCall(admin.addCollaborator(album.id, { email, name: collabName.trim() || null, can_add_links: collabCanAdd }),
+      `${email} added. They're emailed how to sign in${collabCanAdd ? " and add their deliverables" : ""}.`)) { collabEmail = ""; collabName = ""; collabCanAdd = false; }
   }
-  function addCollaborators() {
-    const add = collaboratorDraft.split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
-    if (add.length) void saveCollaborators([...collaborators, ...add.filter((e) => !collaborators.includes(e))], add.join(", "));
+  async function reinvite(c: Collaborator) {
+    try { const { sent } = await admin.reinviteCollaborator(c.id); flash(sent ? `Invitation sent to ${c.email}.` : "Couldn't send the email; check the email setup."); }
+    catch (e) { error = (e as Error).message; }
   }
+  const linkScope = (trackId: string | null) => (trackId ? `“${album?.tracks.find((t) => t.id === trackId)?.title ?? "a track"}”` : "whole album");
+  // The admin preview shows collaborators' links as the client will (the album's at the top, a track's on its card).
+  const previewLinks = $derived({
+    album: collabLinks.filter((l) => !l.track_id).map((l) => ({ id: l.id, label: l.label, url: l.url, by: l.by })),
+    tracks: Object.fromEntries((album?.tracks ?? []).map((t) => [t.id, collabLinks.filter((l) => l.track_id === t.id).map((l) => ({ id: l.id, label: l.label, url: l.url, by: l.by }))])),
+  });
   // A track's own deliverables (a single released from the album).
   let trackDelivFor = $state<string | null>(null), trackDelivDraft = $state("");
   async function saveTrackDeliverables(t: Track, url: string | null) {
@@ -578,7 +588,7 @@
       <div class="playerview">
         <div>
           {#if album.tracks.some((t) => t.versions.length)}<TrackList {player} deliverablesUrl={album.deliverables_url} approvals={trackApprovals} askName={false}
-            trackDeliverables={album.single ? {} : Object.fromEntries(album.tracks.map((t) => [t.id, t.deliverables_url ?? null]))}
+            trackDeliverables={album.single ? {} : Object.fromEntries(album.tracks.map((t) => [t.id, t.deliverables_url ?? null]))} sharedLinks={previewLinks}
             albumApproval={album.approved_at ? { approved_at: album.approved_at, approved_by: album.approved_by } : null} onsetapproved={(a) => void setApproved(a)}
             onapprovetrack={(tid, vid) => setTrackApproved(tid, true, vid)} onunapprovetrack={(tid) => setTrackApproved(tid, false)} />
           {:else}<p class="muted">Nothing to play yet. Add bounces under Manage.</p>{/if}
@@ -761,6 +771,15 @@
         <button class="btn small" onclick={() => (deliverablesDraft = "")}>Add deliverables link</button>
         {@render approvalStatus()}
       {/if}
+      {#if collabLinks.length}
+        <ul class="card collabs clinks">
+          {#each collabLinks as l (l.id)}
+            <li><span class="cwho"><strong>{l.label}</strong> <span class="muted">from {l.by} · {linkScope(l.track_id)}</span>
+              <a class="dlink" href={l.url} target="_blank" rel="noopener noreferrer">{l.url}</a></span>
+              <button class="small-link danger" onclick={() => collabCall(admin.removeCollaboratorLink(l.id), `“${l.label}” removed.`)}>remove</button></li>
+          {/each}
+        </ul>
+      {/if}
       {#if album.deliverables_requests?.length}
         {@const waiting = album.deliverables_requests.filter((r) => !r.notified_at && !r.track_id)}
         {@const waitingTracks = album.deliverables_requests.filter((r) => !r.notified_at && r.track_id)}
@@ -773,17 +792,36 @@
     </section>
 
     <section>
-      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint">Other people to email when the client approves this album, or a track that has its own deliverables link, such as a producer or the label. They get the approval news only, without links to this admin.</span></div>
+      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint">People on the project (mix engineer, producer, management, the artist). They're emailed when the client approves the album, or a track with its own deliverables, and can sign in at /projects with their address to listen. Tick “can add links” for someone who delivers files too, such as multitracks: they get a panel to add their own deliverables links, and are asked for them when the album is approved. Leave it off when the delivery spec doesn't include their files.</span></div>
       {#if collaborators.length}
         <ul class="card collabs">
-          {#each collaborators as email (email)}
-            <li><span class="cemail">{email}</span><button class="small-link danger" onclick={() => saveCollaborators(collaborators.filter((e) => e !== email))}>remove</button></li>
+          {#each collaborators as c (c.id)}
+            <li>
+              <span class="cwho">
+                {#if namingCollab === c.id}
+                  <!-- svelte-ignore a11y_autofocus -->
+                  <input class="cname" bind:value={collabNameDraft} placeholder="Name shown to clients, e.g. Jane (mix)" maxlength="80" autofocus aria-label="Name"
+                    onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); void collabCall(admin.updateCollaborator(c.id, { name: collabNameDraft.trim() || null })).then(() => (namingCollab = null)); } else if (e.key === "Escape") namingCollab = null; }}
+                    onblur={() => { if (namingCollab === c.id) void collabCall(admin.updateCollaborator(c.id, { name: collabNameDraft.trim() || null })).then(() => (namingCollab = null)); }} />
+                {:else}
+                  <button class="title" title="Name shown to clients beside their links" onclick={() => { namingCollab = c.id; collabNameDraft = c.name ?? ""; }}>{c.name ?? "add a name"}</button>
+                {/if}
+                <span class="cemail">{c.email}</span>
+                <span class="muted cstate">{c.signed_in ? "has signed in" : "not signed in yet"}</span>
+              </span>
+              <label class="ccan" title="Can add their own deliverables links (multitracks, stems)"><input type="checkbox" checked={!!c.can_add_links}
+                onchange={(e) => void collabCall(admin.updateCollaborator(c.id, { can_add_links: e.currentTarget.checked }), e.currentTarget.checked ? `${c.email} can add links now, and was emailed.` : `${c.email} can no longer add links. Links they added stay up.`)} /> can add links</label>
+              <button class="small-link" onclick={() => reinvite(c)}>resend invite</button>
+              <button class="small-link danger" onclick={() => collabCall(admin.removeCollaborator(c.id), `${c.email} removed. Their links are gone too.`)}>remove</button>
+            </li>
           {/each}
         </ul>
       {/if}
-      <form class="card deliv" onsubmit={(e) => { e.preventDefault(); addCollaborators(); }}>
-        <input id="album-collaborator" type="text" inputmode="email" autocomplete="off" bind:value={collaboratorDraft} placeholder="name@example.com" aria-label="Collaborator email" />
-        <button class="btn small" type="submit" disabled={!collaboratorDraft.trim()}>Add</button>
+      <form class="card deliv collabadd" onsubmit={(e) => { e.preventDefault(); void addCollaborator(); }}>
+        <input id="album-collaborator" type="email" autocomplete="off" bind:value={collabEmail} placeholder="name@example.com" aria-label="Collaborator email" required />
+        <input class="cname" bind:value={collabName} placeholder="Name (optional), e.g. Jane (mix)" maxlength="80" aria-label="Name" />
+        <label class="ccan"><input type="checkbox" bind:checked={collabCanAdd} /> can add links</label>
+        <button class="btn small" type="submit" disabled={!collabEmail.trim()}>Add</button>
       </form>
     </section>
 
@@ -927,7 +965,15 @@
   .requests { margin: 8px 0 0; }
   .collabs { list-style: none; margin: 0 0 8px; padding: 6px 16px; }
   .collabs li { display: flex; gap: 12px; align-items: center; padding: 4px 0; }
-  .collabs .cemail { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .collabs li { flex-wrap: wrap; }
+  .collabs .cwho { flex: 1 1 260px; min-width: 0; display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; }
+  .collabs .cemail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .collabs .cstate { font-size: 12px; }
+  .collabs .title { font-weight: 600; }
+  .collabs .dlink { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; color: var(--muted); font-size: 12.5px; }
+  .clinks { margin-top: 10px; }
+  .ccan { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; white-space: nowrap; }
+  .collabadd .cname { flex: 1 1 180px; min-width: 0; }
   .singlebox { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; margin-left: auto; }
   .singlebox input { accent-color: var(--accent); margin: 0; }
   .singlebox .faint { color: var(--faint); font-size: 12px; }
