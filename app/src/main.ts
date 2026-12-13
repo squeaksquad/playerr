@@ -1,5 +1,7 @@
 import { mount } from "svelte";
 import "./app.css";
+// First, so the browser's install offer (beforeinstallprompt) is caught even if it fires early.
+import "./lib/install.svelte.ts";
 import App from "./App.svelte";
 
 const app = mount(App, { target: document.getElementById("app")! });

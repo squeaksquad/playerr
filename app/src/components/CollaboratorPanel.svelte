@@ -66,11 +66,11 @@
 </section>
 
 <style>
-  .panel { padding: 14px 16px; margin: 0 0 14px; display: grid; gap: 10px; }
+  .panel { padding: 14px 16px; margin: 0 0 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .head { display: grid; gap: 2px; }
   .hint, .muted { color: var(--muted); font-size: 13px; }
-  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  li { display: grid; gap: 2px; font-size: 13.5px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: 13.5px; }
   .what { display: inline-flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
   .state { font-size: 12px; color: var(--muted); }
   .state.live { color: var(--accent); }

@@ -2,8 +2,10 @@
   import { onDestroy } from "svelte";
   import { audioCache } from "$engine/audio-cache.ts";
   import type { ShareManifest } from "$engine/engine.ts";
-  import { pairing } from "../lib/api.ts";
+  import { pairing, recentShares } from "../lib/api.ts";
   import QrCode from "../components/QrCode.svelte";
+  import InstallCard from "../components/InstallCard.svelte";
+  import { install } from "../lib/install.svelte.ts";
   let { onopen }: { onopen: (url: string) => void } = $props();
 
   // Albums kept on this device: they open here even without a connection, which
@@ -25,6 +27,22 @@
     }))).sort((a, b) => a.title.localeCompare(b.title));
   }).catch(() => {});
   onDestroy(() => urls.forEach((u) => URL.revokeObjectURL(u)));
+  // Links opened in this browser (the installed app shares them on Android; on iPhone it starts empty).
+  const recent = recentShares().map((r) => ({ ...r, path: /\/s\/[A-Za-z0-9_-]{20,24}/.exec(r.url)?.[0] ?? null })).filter((r) => r.path);
+  const recentOnly = $derived(recent.filter((r) => !kept.some((k) => k.path === r.path)).slice(0, 6));
+
+  // The installed app: paste the link copied in Safari (iPhone keeps the two apart).
+  const canPaste = typeof navigator !== "undefined" && !!navigator.clipboard?.readText;
+  let pasteError = $state<string | null>(null);
+  async function pasteLink() {
+    pasteError = null;
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (/\/s\/[A-Za-z0-9_-]{20,24}/.test(text)) onopen(text);
+      else pasteError = "There's no Playerr link on the clipboard. Copy the link you were sent, then try again.";
+    } catch { pasteError = "Couldn't read the clipboard. Paste the link in the box instead."; }
+  }
+
   let url = $state("");
   let code = $state<string | null>(null);
   let status = $state<"idle" | "waiting" | "expired" | "error">("idle");
@@ -63,10 +81,25 @@
       <p class="small">These play without an internet connection.</p>
     </div>
   {/if}
+  {#if recentOnly.length}
+    <div class="card kept">
+      <div class="eyebrow">Recently opened</div>
+      <ul>
+        {#each recentOnly as r (r.path)}
+          <li><button class="album" onclick={() => onopen(r.path!)}><span class="t">{r.title}</span></button></li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+  <div class="installwrap"><InstallCard /></div>
   <div class="card">
     <div class="eyebrow">Playerr</div>
     <h1>Open a share link</h1>
     <p>Paste the link you were sent. It looks like <span class="num">…/s/xxxxxxxxxxxxxxxxxxxxxx</span>.</p>
+    {#if install.standalone && canPaste}
+      <button class="btn primary paste" onclick={pasteLink}>Paste link</button>
+      {#if pasteError}<p class="err">{pasteError}</p>{/if}
+    {/if}
     <form onsubmit={(e) => { e.preventDefault(); onopen(url.trim()); }}>
       <input id="share-url" type="url" bind:value={url} placeholder="https://…/s/…" class="num" />
       <button class="btn primary" type="submit">Open</button>
@@ -108,6 +141,9 @@
   .small-link { font-size: 12.5px; color: var(--muted); }
   .err { color: var(--bad); font-size: 14px; }
   .kept { padding: 20px 28px; }
+  .installwrap { width: min(560px, 100%); }
+  .installwrap:empty { display: none; }
+  .paste { width: 100%; justify-content: center; margin: 0 0 12px; }
   .kept ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
   .album { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
   .album:hover { background: var(--hover); }

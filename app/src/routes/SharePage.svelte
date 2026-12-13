@@ -10,6 +10,7 @@
   import Comments from "../components/Comments.svelte";
   import SavedOnDevice from "../components/SavedOnDevice.svelte";
   import CollaboratorPanel from "../components/CollaboratorPanel.svelte";
+  import InstallCard from "../components/InstallCard.svelte";
   import type { CollaboratorLink } from "$engine/engine.ts";
   import { member as memberApi, MEMBER_EMAIL_KEY, onBehalfName } from "../lib/member-api.ts";
 
@@ -183,6 +184,7 @@
     {#if scanning}<QrScanner onscan={onScan} onclose={() => (scanning = false)} />{/if}
     <main>
       <div class="left">
+        {#if !player.offline}<InstallCard link={member ? null : `${location.origin}/s/${token}`} collaborator={collab?.email ?? null} />{/if}
         {#if collab?.canAddLinks && !player.offline && player.manifest}
           <CollaboratorPanel albumId={collab.albumId} links={member ? player.manifest.my_links ?? [] : collabLinks} approved={!!player.manifest.album?.approval || !!player.manifest.album?.single && !!player.manifest.tracks[0]?.approval}
             tracks={player.manifest.album?.single ? [] : player.manifest.tracks.map((t) => ({ id: t.id, title: t.title, approved: !!t.approval }))}
@@ -212,7 +214,9 @@
   .card { width: min(480px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
   .card h1 { font-size: 20px; margin: 6px 0 8px; } .card p { margin: 0; color: var(--muted); }
   .muted { color: var(--muted); }
-  .page { min-height: 100%; display: grid; grid-template-rows: auto 1fr auto; }
+  /* minmax(0, …) columns: a long unbreakable string (an email, a URL, a file name) must not widen
+     the page past the screen, which makes phones open it zoomed out or cut off at the right. */
+  .page { min-height: 100%; display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: minmax(0, 1fr); }
   header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding: 28px clamp(16px, 3vw, 48px) 18px; max-width: 1600px; width: 100%; margin: 0 auto; }
   h1 { font-size: 28px; margin: 4px 0 0; font-weight: 600; letter-spacing: -.02em; }
   .artist { color: var(--muted); }
@@ -234,7 +238,7 @@
   footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
   .small-link { font-size: 12px; color: var(--faint); justify-self: start; }
   .log { font-size: 11px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; max-height: 240px; overflow: auto; white-space: pre-wrap; margin: 0; }
-  @media (max-width: 820px) { main { grid-template-columns: 1fr; } .hints { display: none; } }
+  @media (max-width: 820px) { main { grid-template-columns: minmax(0, 1fr); } .hints { display: none; } }
   @media (hover: none) { .hints { display: none; } }
   /* Phone: the label and actions become one row above the title instead of a
      narrow column beside it that wraps every word; the artwork centres on the title. */

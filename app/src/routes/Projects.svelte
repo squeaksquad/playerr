@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InstallCard from "../components/InstallCard.svelte";
   // /projects and /projects/:albumId: a collaborator's albums (someone an admin
   // added to an album: the mix engineer, a producer, management). They sign in
   // with a one-time code to that address; an album opens in the same player
@@ -100,6 +101,7 @@
       <div><div class="eyebrow">Playerr · collaborators</div><h1>Your projects</h1></div>
       <div class="who"><span class="muted">{me?.email}</span> <button class="small-link" onclick={signOut}>sign out</button></div>
     </header>
+    <InstallCard collaborator={me?.email ?? null} />
     {#if me?.albums.length}
       <ul>
         {#each me.albums as a (a.id)}

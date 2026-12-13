@@ -119,6 +119,29 @@ album also opens without a connection:
   build the engine loads the worklet from a blob: URL of the code it fetched
   itself (`workletModuleUrl` in `engine.ts`).
 
+## Installing the app (`InstallCard.svelte`, `lib/install.svelte.ts`)
+
+The share page, `/` and `/projects` show a dismissible "Add Playerr to your
+Home Screen" card (dismissal lasts 60 days per browser; hidden in the
+installed app and offline). Where the browser fires `beforeinstallprompt`
+(Chromium) the button opens its install dialog; elsewhere it shows steps
+for iOS Safari (Share → Add to Home Screen, "Open as Web App" on), other
+iOS browsers (open in Safari first), Android or a generic menu.
+`main.ts` imports the module early so an early prompt event is caught.
+
+The Home Screen app on iOS has its own storage, separate from Safari, and
+opens at `/`, so it doesn't know the link the person was on. The iOS steps
+on a share link therefore start with **Copy link**, and the installed start
+page offers **Paste link** (clipboard read) plus **Recently opened**
+(links from `recentShares` that aren't kept). Collaborators are told to
+sign in with their email instead; share links shown to signed-in
+collaborators carry no copy step.
+
+**Narrow screens.** Grid columns of `1fr`/`auto` grow to fit an unbreakable
+string (a long email or URL), which made iOS open the page wider than the
+screen. The share page, `main` and the collaborator panel use
+`minmax(0, 1fr)` columns; keep that when adding grids that hold user text.
+
 To test offline locally, serve the build from a second `wrangler dev` (its
 own port and a copy of `.wrangler/state`), keep an album, then stop that
 server and reload.
