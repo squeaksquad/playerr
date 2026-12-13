@@ -773,7 +773,7 @@
     </section>
 
     <section>
-      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint">Other people to email when the client approves this album, such as a producer or the label. They get the approval news only, without links to this admin.</span></div>
+      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint">Other people to email when the client approves this album, or a track that has its own deliverables link, such as a producer or the label. They get the approval news only, without links to this admin.</span></div>
       {#if collaborators.length}
         <ul class="card collabs">
           {#each collaborators as email (email)}

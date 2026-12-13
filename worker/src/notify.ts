@@ -236,6 +236,25 @@ export async function notifyApproval(env: Env, albumId: string): Promise<void> {
   ]);
 }
 
+/** A client approved a track that has its own deliverables (a single from the album): tell the
+ *  album's collaborators right away, as for an album approval. Admins see it in their digest. */
+export async function notifyTrackApproval(env: Env, trackId: string): Promise<void> {
+  const t = await env.DB.prepare(
+    `SELECT t.title AS track, t.approved_by, t.approved_at, t.deliverables_url, a.title AS album, a.artist, a.collaborators, s.label
+       FROM tracks t JOIN albums a ON a.id = t.album_id LEFT JOIN shares s ON s.id = t.approved_share_id WHERE t.id = ?`,
+  ).bind(trackId).first<{ track: string; approved_by: string | null; approved_at: string | null; deliverables_url: string | null; album: string; artist: string | null; collaborators: string | null; label: string | null }>();
+  if (!t?.approved_at || !t.deliverables_url) return;
+  const to = parseCollaborators(t.collaborators);
+  if (!to.length) return;
+  const who = t.approved_by ?? "The client";
+  const from = `“${t.album}”${t.artist ? ` by ${t.artist}` : ""}`;
+  const why = "You're getting this because you're listed as a collaborator on this album.";
+  const subject = `${who} approved “${t.track}”`;
+  const lines = [`${who} approved “${t.track}” from ${from}.`, "", why];
+  const html = `<p><strong>${esc(who)}</strong> approved <strong>“${esc(t.track)}”</strong> from ${esc(from)}.</p><p style="color:#6b7280;font-size:12px">${esc(why)}</p>`;
+  await Promise.all(to.map((e) => send(env, e, subject, lines, html, true)));
+}
+
 /** An album's collaborators column (a JSON array), tolerant of NULL or a bad value. */
 export function parseCollaborators(raw: string | null | undefined): string[] {
   if (!raw) return [];

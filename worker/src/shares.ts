@@ -8,7 +8,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { makeZip, predictLength } from "client-zip";
 import { now, type AlbumRow, type TrackRow, type VersionRow } from "./db.ts";
-import { notifyApproval, notifyDeliverables } from "./notify.ts";
+import { notifyApproval, notifyDeliverables, notifyTrackApproval } from "./notify.ts";
 import { wavSize, wavStream, wavSupported } from "./wav.ts";
 import { insertComment, listComments, MAX_AUTHOR, setResolved, validateComment, type CommentInput } from "./comments.ts";
 
@@ -616,8 +616,10 @@ publicShare.post("/:token/tracks/:trackId/approve", async (c) => {
   // A single: approving its track is approving the release.
   if (found.album.single && await approveAlbum(c.env, found.album.id, at, name, r.share.id))
     c.executionCtx.waitUntil(Promise.all([notifyApproval(c.env, found.album.id), notifyDeliverables(c.env, found.album.id)]));
-  // A track with its own deliverables link: anyone who asked for it can now be emailed.
-  else if (found.track.deliverables_url) c.executionCtx.waitUntil(notifyDeliverables(c.env, found.album.id));
+  // A track with its own deliverables link (a single from the album): anyone who asked for it can
+  // now be emailed, and the collaborators hear of the approval (not again for a change of version).
+  else if (found.track.deliverables_url) c.executionCtx.waitUntil(Promise.all([
+    notifyDeliverables(c.env, found.album.id), found.track.approved_at ? null : notifyTrackApproval(c.env, found.track.id)]));
   const fresh = await c.env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(found.track.id).first<TrackRow>();
   return c.json({ approval: trackApproval(fresh!) });
 });

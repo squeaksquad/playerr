@@ -212,7 +212,9 @@ approved by approving the album are in that email instead).
 Each album can also list collaborator addresses (migration 0022, the
 album's Collaborators section under Manage): they get the album-approval
 email too, without the admin links or settings footer. Addresses that are
-already admins getting approvals aren't emailed twice.
+already admins getting approvals aren't emailed twice. They also hear right away when a client approves a
+track that has its own deliverables link (a single from the album, migration
+0024); other track approvals stay in the admins' digest.
 
 Clients can ask to be emailed when the deliverables are ready (migration
 0016, `deliverables_requests`): any link that allows downloads, while the
