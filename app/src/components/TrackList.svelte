@@ -128,8 +128,9 @@
       await onapprove(approveName.trim());
       if (!onBehalf) try { localStorage.setItem("playerr.author", approveName.trim()); } catch { /* private mode */ }
       approving = false;
-      // No deliverables yet: offer the email right away (unless they already asked).
-      if (album?.deliverables_pending && !notifiedAs) notifyOpen = true;
+      // No deliverables yet: offer the email right away (unless they already asked). Not to a
+      // collaborator approving for the artist: they're emailed as a collaborator anyway.
+      if (album?.deliverables_pending && !notifiedAs && !onBehalf) notifyOpen = true;
     } catch (err) { approveError = (err as Error).message; }
     finally { approveBusy = false; }
   }
@@ -197,7 +198,7 @@
       </span>
       {#if deliverables}<a class="btn small primary" href={deliverablesHref} target="_blank" rel="noopener noreferrer" title="Opens the full deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{deliverablesHost}</a>
       {:else if canApprove && !approving}<button class="btn small primary" onclick={startApprove} title="Approve the whole album: tells your engineer it's final and unlocks the deliverables"><Icon name="check" size={15} /> {album?.single ? "Approve" : "Approve album"}</button>
-      {:else if pending && !notifyOpen && !notifiedAs}<button class="btn small mailbtn" onclick={() => { notifyOpen = true; notifyError = null; }}><Icon name="mail" size={15} /> Email me</button>
+      {:else if pending && !approving && !notifyOpen && !notifiedAs}<button class="btn small mailbtn" onclick={() => { notifyOpen = true; notifyError = null; }}><Icon name="mail" size={15} /> Email me</button>
       {/if}
     </div>
   {/if}

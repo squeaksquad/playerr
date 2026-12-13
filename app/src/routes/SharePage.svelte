@@ -29,7 +29,10 @@
     const me = await memberApi.me().catch(() => null);
     const a = me?.albums.find((x) => x.id === albumId);
     if (me && a) signedInCollab = { albumId, canAddLinks: a.can_add_links, email: me.email, name: a.name };
+    if (a?.can_add_links) collabLinks = await memberApi.links(albumId).catch(() => []);
   }
+  // Their own links when on the client's link: that share's manifest doesn't carry them.
+  let collabLinks = $state<CollaboratorLink[]>([]);
 
   // A signed-in admin gets links back to the album's admin page and the album list; everyone else sees nothing.
   let isAdmin = $state(false);
@@ -181,9 +184,9 @@
     <main>
       <div class="left">
         {#if collab?.canAddLinks && !player.offline && player.manifest}
-          <CollaboratorPanel albumId={collab.albumId} links={player.manifest.my_links ?? []} approved={!!player.manifest.album?.approval || !!player.manifest.album?.single && !!player.manifest.tracks[0]?.approval}
+          <CollaboratorPanel albumId={collab.albumId} links={member ? player.manifest.my_links ?? [] : collabLinks} approved={!!player.manifest.album?.approval || !!player.manifest.album?.single && !!player.manifest.tracks[0]?.approval}
             tracks={player.manifest.album?.single ? [] : player.manifest.tracks.map((t) => ({ id: t.id, title: t.title, approved: !!t.approval }))}
-            onchanged={(l: CollaboratorLink[]) => { if (player.manifest) player.manifest.my_links = l; void refreshApprovals(); }} />
+            onchanged={(l: CollaboratorLink[]) => { if (member) { if (player.manifest) player.manifest.my_links = l; } else collabLinks = l; void refreshApprovals(); }} />
         {/if}
         <TrackList {player} {unlock} shareUrl={shareBase(token)} onapprove={approve} {approvals} onBehalf={collabName}
           onapprovetrack={trackApprovable ? approveTrack : undefined} onunapprovetrack={trackApprovable ? unapproveTrack : undefined}

@@ -315,8 +315,8 @@ export async function notifyCollaboratorInvite(env: Env, c: { album_id: string; 
   const name = `“${a.title}”${a.artist ? ` by ${a.artist}` : ""}`;
   const url = projectUrl(env, c.album_id);
   const can = c.can_add_links
-    ? "Sign in with this email address to listen and to add your own deliverables links (multitracks or stems, for the whole album or one track). The client sees them next to the other deliverables once the album, or that track, is approved."
-    : "Sign in with this email address to listen. You'll also get an email when it's approved.";
+    ? "Sign in with this email address to listen, to approve on the artist's behalf when they ask you to, and to add your own deliverables links (multitracks or stems, for the whole album or one track). The client sees them next to the other deliverables once the album, or that track, is approved."
+    : "Sign in with this email address to listen, and to approve on the artist's behalf when they ask you to. You'll also get an email when it's approved.";
   const lines = [`You've been added as a collaborator on ${name}.`, "", can, "", url, "", "Signing in sends a one-time code to this address; there's no password."];
   const html = `<p>You've been added as a collaborator on <strong>${esc(name)}</strong>.</p><p>${esc(can)}</p>`
     + `<p><a href="${esc(url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px">Open in Playerr</a></p>`

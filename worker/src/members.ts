@@ -130,6 +130,13 @@ async function ownLink(c: { env: Env; get(k: "member"): string }, id: string) {
   return who ? { l, who } : null;
 }
 
+// Their links on an album, for the panel on the client's link (whose manifest doesn't carry them).
+members.get("/albums/:id/links", async (c) => {
+  const who = await onAlbum(c, c.req.param("id"));
+  if (!who) return c.json({ error: "not found" }, 404);
+  return c.json({ my_links: who.can_add_links ? await myLinks(c.env, who.id) : [] });
+});
+
 members.post("/albums/:id/links", async (c) => {
   const who = await onAlbum(c, c.req.param("id"));
   if (!who?.can_add_links) return c.json({ error: who ? "you can't add links to this album" : "not found" }, who ? 403 : 404);

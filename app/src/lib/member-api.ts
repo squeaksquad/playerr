@@ -30,6 +30,7 @@ export const member = {
   approveTrack: (trackId: string, versionId: string) =>
     call<{ approval: TrackApproval | null }>(`/tracks/${encodeURIComponent(trackId)}/approve`, { method: "POST", body: JSON.stringify({ on_behalf: true, version_id: versionId }) }),
   unapproveTrack: (trackId: string) => call<{ approval: null }>(`/tracks/${encodeURIComponent(trackId)}/approve`, { method: "DELETE" }),
+  links: async (albumId: string) => (await call<{ my_links: CollaboratorLink[] }>(`/albums/${encodeURIComponent(albumId)}/links`)).my_links,
   addLink: (albumId: string, body: { label: string; url: string; track_id?: string | null }) =>
     call<{ my_links: CollaboratorLink[] }>(`/albums/${encodeURIComponent(albumId)}/links`, { method: "POST", body: JSON.stringify(body) }),
   updateLink: (id: string, body: { label?: string; url?: string }) =>

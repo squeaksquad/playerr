@@ -792,7 +792,7 @@
     </section>
 
     <section>
-      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint">People on the project (mix engineer, producer, management, the artist). They're emailed when the client approves the album, or a track with its own deliverables, and can sign in at /projects with their address to listen. Tick “can add links” for someone who delivers files too, such as multitracks: they get a panel to add their own deliverables links, and are asked for them when the album is approved. Leave it off when the delivery spec doesn't include their files.</span></div>
+      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint">People on the project (mix engineer, producer, management, the artist). They're emailed when the client approves the album, or a track with its own deliverables, and can sign in with their address (at /projects, or “Collaborator? Sign in” on the client's link) to listen and to approve on the artist's behalf, which shows as theirs. Tick “can add links” for someone who delivers files too, such as multitracks: they get a panel to add their own deliverables links, and are asked for them when the album is approved. Leave it off when the delivery spec doesn't include their files.</span></div>
       {#if collaborators.length}
         <ul class="card collabs">
           {#each collaborators as c (c.id)}

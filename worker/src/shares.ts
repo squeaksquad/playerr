@@ -209,13 +209,12 @@ function deliverablesState(share: ShareRow, album: AlbumRow) {
 
 /** A track's own deliverables (not on a single, whose track is the album): its link on the
  *  card once the track is approved; until it has one, "email me" on an approved track,
- *  unless the album's deliverables are already open. */
+ *  until the album is approved (then the album's own link, or its "email me", covers it). */
 export function trackDeliverablesState(share: ShareRow, album: AlbumRow, t: TrackRow) {
   const on = !!share.allow_download && !album.single && !!t.approved_at;
-  const albumOpen = !!album.approved_at && !!album.deliverables_url;
   return {
     deliverables_url: on && t.deliverables_url ? t.deliverables_url : null,
-    deliverables_pending: on && !t.deliverables_url && !albumOpen,
+    deliverables_pending: on && !t.deliverables_url && !album.approved_at,
   };
 }
 
@@ -586,7 +585,7 @@ publicShare.post("/:token/deliverables-notify", async (c) => {
     const found = await trackInScope(c.env, r.share, body.track_id);
     if (!found) return c.json({ error: "not found" }, 404);
     if (!trackDeliverablesState(r.share, found.album, found.track).deliverables_pending)
-      return c.json({ error: found.track.deliverables_url || found.album.deliverables_url ? "the deliverables are already here" : "approve the track first" }, 409);
+      return c.json({ error: found.track.deliverables_url || (found.album.approved_at && found.album.deliverables_url) ? "the deliverables are already here" : found.album.approved_at ? "the album is approved: ask for the album's deliverables instead" : "approve the track first" }, 409);
     album = found.album; trackId = found.track.id;
   } else {
     album = await shareAlbum(c.env, r.share);
