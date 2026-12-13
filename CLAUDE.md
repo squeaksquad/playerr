@@ -94,6 +94,8 @@ folder you touched, and for engine changes the matching `scripts/test-*.mjs`.
   `wrangler.example.jsonc` is the committed template with placeholders. A new
   binding, var or limit goes in both. Keep real hostnames, ids and addresses
   out of the template, READMEs and commits (docs use `playerr.example.com`).
+  It exists only on this machine: when it or a secret changes, update the
+  backup copy in the password manager in the same change.
 - Don't commit client audio or client names. Fixtures are generated tones;
   make new ones with ffmpeg.
 
