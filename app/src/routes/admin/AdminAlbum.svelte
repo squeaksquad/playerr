@@ -932,7 +932,7 @@
   /* Grid items default to min-width: auto; without this one long unbreakable line (a Dropbox link) widens the whole page on a phone. */
   .wrap > * { min-width: 0; }
   .topbar { display: flex; align-items: center; gap: 12px; min-height: 30px; }
-  .back { flex: none; }
+  .back { flex: none; gap: 4px; padding-left: 8px; }
   .banner { flex: 1; min-width: 0; padding: 5px 12px; line-height: 1.4; border-radius: var(--radius-sm); font-size: 14px; display: flex; gap: 12px; justify-content: space-between; }
   .banner.bad { background: var(--bad-soft); color: var(--bad); } .banner.ok { background: var(--accent-soft); color: var(--accent); }
   header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
