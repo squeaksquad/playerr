@@ -80,5 +80,7 @@
   li::before { content: counter(step); position: absolute; left: -28px; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; display: grid; place-items: center; }
   li.note { color: var(--muted); counter-increment: none; }
   li.note::before { content: none; }
-  .ui { font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; vertical-align: -2px; }
+  /* Plain inline text on the line's baseline (an inline-flex box sat off it in iOS Safari); only the icon is nudged. */
+  .ui { font-weight: 600; white-space: nowrap; }
+  .ui :global(svg) { display: inline-block; vertical-align: -2px; margin-right: 3px; }
 </style>
