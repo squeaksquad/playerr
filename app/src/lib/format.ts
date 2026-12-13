@@ -1,6 +1,7 @@
 import type { TrackMeta } from "$engine/engine.ts";
 
-export function samplesToClock(frames: number, rate: number, ms = true): string {
+/** "2:05"; with `ms` "2:05.317". Positions stay in samples; this is only how they read. */
+export function samplesToClock(frames: number, rate: number, ms = false): string {
   if (!rate) return "0:00";
   const s = frames / rate;
   const m = Math.floor(s / 60);
