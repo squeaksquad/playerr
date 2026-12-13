@@ -117,7 +117,7 @@ binding, var or limit goes in both. `npm run check` typechecks.
 | PATCH | `/shares/:id` | `{label?, allow_download?, download_format?, expires_at?, password?, preview_title?}` on a live share (`preview_title`, migration 0021, ≤120 characters; empty or null goes back to the default wording); `password: null` removes it. The token is unchanged, so the same link keeps working. Setting, changing or removing the password invalidates every earlier unlock (proofs are bound to the password hash) |
 | GET | `/shares/:id/link` | the full link again (token stored AES-GCM-encrypted under `SHARE_SECRET`; links made before this existed report "not recoverable") |
 | POST | `/shares/:id/revoke` | revoke; takes effect on the next request, mid-stream |
-| GET | `/shares/:id/events` | open / play / download events with hashed IPs |
+| GET | `/shares/:id/events` | open / play / download / deliverables events with hashed IPs; `via: "zip"` marks a file sent in a Download all zip (migration 0023) |
 | GET | `/versions/:id/comments` | all comments on a version, by position then time |
 | PUT | `/versions/:id/peaks` | `{peaks}`: base64 of 1024 bytes (waveform overview); used by `playerr_ingest.py --backfill-peaks`. `POST /tracks/:id/versions` also takes `peaks` |
 | POST | `/versions/:id/comments` | `{author_name, position_samples, body, parent_id?}`; admin-authored (no share id) |
@@ -148,7 +148,8 @@ another version still uses the same keys.
 | POST | `/s/:token/approve` | `{name}`; album links that allow downloads (with or without a deliverables link yet). Records who approved and when (once; a repeat is a no-op) and returns `{deliverables_url, approval, can_approve}`. The manifest's `album` carries the same three fields. Approving the album also approves every track not yet approved, at its newest version |
 | POST | `/s/:token/deliverables-notify` | `{email}`: email me when the deliverables are ready (links that allow downloads, album has no deliverables link yet; 20 waiting addresses per album). The manifest's `album.deliverables_pending` says when to offer it |
 | POST, DELETE | `/s/:token/tracks/:trackId/approve` | per-track approval (migration 0015), from any link that can see the track: POST `{name, version_id}` records who approved which version; DELETE takes it back. Both 409 once the album is approved. Doesn't unlock deliverables. The manifest gives each track `approval: {version_id, approved_at, approved_by} | null` and a top-level `can_approve_tracks` |
-| GET | `/s/:token/download-all?format=wav\|flac` | every track's newest version in one zip (stored, not compressed, so each file is byte-identical to its single download), with Content-Length; numbered in album order unless the filename already is. Same download checks as above; logs a download per file |
+| GET | `/s/:token/download-all?format=wav\|flac` | every track's newest version in one zip (stored, not compressed, so each file is byte-identical to its single download), with Content-Length; numbered in album order unless the filename already is. Same download checks as above; logs a download per file, with `via = 'zip'` |
+| GET | `/s/:token/deliverables` | the share page's “Deliverables” button: re-checks the link, logs a `deliverables` event and 302s to the album's deliverables URL (404 unless the link would show it: downloads allowed, album approved, link set) |
 | GET | `/s/:token/comments/:versionId` | comments on a version in scope |
 | POST | `/s/:token/comments/:versionId` | add a comment or a reply (replies inherit the parent's position; one level deep) |
 | POST | `/s/:token/comments/:versionId/:commentId/resolve` | `{resolved}` toggle |
@@ -200,7 +201,8 @@ track through libFLAC with the MD5 verified and seeks landing exactly.
 
 Each admin address can get email about its albums (migration 0012,
 `src/notify.ts`): a comment digest (off, hourly, or daily at a chosen hour
-in a chosen time zone; skipped when there's nothing new), downloads (off, as
+in a chosen time zone; skipped when there's nothing new), downloads and
+deliverables-link opens (off, as
 they happen, or daily), and approvals (sent right away from the approve
 route). Digests cover client comments through share links, not the admin's
 own or carried-forward copies, and tracks a client approved one by one in

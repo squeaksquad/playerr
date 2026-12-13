@@ -112,6 +112,8 @@
   // One zip of every track's newest version; the Worker builds it from the same share.
   // Full deliverables (Dropbox etc.); the Worker only sends this on links that allow downloads.
   const deliverables = $derived(player.offline ? null : deliverablesUrl ?? player.manifest?.album?.deliverables_url ?? null);
+  // On a share page the button goes through the Worker, which logs the open and redirects; the admin's preview links straight.
+  const deliverablesHref = $derived(deliverables && shareUrl && !deliverablesUrl ? `${shareUrl}/deliverables${unlock ? `?unlock=${encodeURIComponent(unlock)}` : ""}` : deliverables);
   const deliverablesHost = $derived.by(() => {
     try { return /(^|\.)dropbox\.com$/i.test(new URL(deliverables ?? "").hostname) ? " on Dropbox" : ""; } catch { return ""; }
   });
@@ -149,7 +151,7 @@
         {/if}
         {#if onsetapproved}<button class="small-link" onclick={() => onsetapproved(!approval)}>{approval ? "reset" : "mark approved"}</button>{/if}
       </span>
-      {#if deliverables}<a class="btn small primary" href={deliverables} target="_blank" rel="noopener noreferrer" title="Opens the full deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{deliverablesHost}</a>
+      {#if deliverables}<a class="btn small primary" href={deliverablesHref} target="_blank" rel="noopener noreferrer" title="Opens the full deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{deliverablesHost}</a>
       {:else if canApprove && !approving}<button class="btn small primary" onclick={startApprove} title="Approve the whole album: tells your engineer it's final and unlocks the deliverables"><Icon name="check" size={15} /> {album?.single ? "Approve" : "Approve album"}</button>
       {:else if pending && !notifyOpen && !notifiedAs}<button class="btn small mailbtn" onclick={() => { notifyOpen = true; notifyError = null; }}><Icon name="mail" size={15} /> Email me</button>
       {/if}

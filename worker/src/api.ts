@@ -795,7 +795,7 @@ api.post("/shares/:id/revoke", async (c) => {
 });
 
 api.get("/shares/:id/events", async (c) => {
-  const { results } = await c.env.DB.prepare("SELECT kind, version_id, ip_hash, at FROM events WHERE share_id = ? ORDER BY at DESC LIMIT 500").bind(c.req.param("id")).all();
+  const { results } = await c.env.DB.prepare("SELECT kind, version_id, ip_hash, at, via FROM events WHERE share_id = ? ORDER BY at DESC LIMIT 500").bind(c.req.param("id")).all();
   return c.json(results);
 });
 

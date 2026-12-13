@@ -1,6 +1,6 @@
 // Email notifications for admins: an hourly or daily digest of client
-// comments and single-track approvals, downloads (within a few minutes, or
-// daily), and album approvals (right away; also to the album's collaborator
+// comments and single-track approvals, downloads and deliverables-link opens
+// (within a few minutes, or daily), and album approvals (right away; also to the album's collaborator
 // addresses). Clients who asked get one email when an album's deliverables are ready. A cron trigger runs runNotifications every 5 minutes; approvals are
 // sent from the approve route. Mail goes through the EMAIL (send_email)
 // binding; without it nothing is sent and the cursors don't move.
@@ -134,38 +134,67 @@ function commentsEmail(env: Env, rows: CommentLine[], approvals: TrackApprovalLi
 
 // ---- downloads --------------------------------------------------------------
 
-interface DownloadLine extends Numbered { album_id: string; album: string; track: string; version_number: number; label: string | null; scope: string; at: string }
+interface DownloadLine extends Numbered { album_id: string; album: string; track: string; version_number: number; label: string | null; scope: string; at: string; via: string | null; ip_hash: string | null }
+interface DeliverablesLine { album_id: string; album: string; label: string | null; at: string; ip_hash: string | null }
 
 async function downloadsSince(db: D1Database, since: string, until: string): Promise<DownloadLine[]> {
   return (await db.prepare(
-    `SELECT a.id AS album_id, a.title AS album, t.title AS track, v.version_number, v.rough, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1 AND r.version_number < v.version_number) AS roughs_before, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1) AS roughs, s.label, s.scope, e.at
+    `SELECT a.id AS album_id, a.title AS album, t.title AS track, v.version_number, v.rough, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1 AND r.version_number < v.version_number) AS roughs_before, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1) AS roughs, s.label, s.scope, e.at, e.via, e.ip_hash
        FROM events e JOIN shares s ON s.id = e.share_id JOIN versions v ON v.id = e.version_id JOIN tracks t ON t.id = v.track_id JOIN albums a ON a.id = t.album_id
       WHERE e.kind = 'download' AND e.at > ? AND e.at <= ?
       ORDER BY a.title, e.at LIMIT 500`,
   ).bind(since, until).all<DownloadLine>()).results;
 }
 
-function downloadsEmail(env: Env, rows: DownloadLine[], period: string) {
-  const byAlbum = new Map<string, DownloadLine[]>();
-  for (const r of rows) byAlbum.set(r.album_id, [...(byAlbum.get(r.album_id) ?? []), r]);
-  const n = rows.length;
-  const subject = byAlbum.size === 1
-    ? `${n} ${n === 1 ? "file" : "files"} downloaded from “${rows[0]!.album}”`
-    : `${n} files downloaded from ${byAlbum.size} albums`;
-  const lines = [`Downloads ${period}:`];
-  let html = `<p>Downloads ${esc(period)}:</p>`;
-  for (const [id, list] of byAlbum) {
-    lines.push("", `${list[0]!.album}  ${albumUrl(env, id)}`);
-    html += `<h3 style="margin:18px 0 6px;font-size:15px"><a href="${esc(albumUrl(env, id))}" style="color:#0f766e">${esc(list[0]!.album)}</a></h3><ul style="padding-left:18px;margin:0">`;
-    // One line per track and link, with a count when it was downloaded more than once.
-    const grouped = new Map<string, { d: DownloadLine; count: number }>();
-    for (const d of list) {
-      const key = `${d.track}|${d.version_number}|${d.label ?? ""}`;
-      const g = grouped.get(key);
-      if (g) g.count++; else grouped.set(key, { d, count: 1 });
+/** Opens of an album's deliverables link (through /s/:token/deliverables). */
+async function deliverablesSince(db: D1Database, since: string, until: string): Promise<DeliverablesLine[]> {
+  return (await db.prepare(
+    `SELECT a.id AS album_id, a.title AS album, s.label, e.at, e.ip_hash
+       FROM events e JOIN shares s ON s.id = e.share_id
+       JOIN albums a ON a.id = CASE WHEN s.scope = 'album' THEN s.scope_id ELSE (SELECT album_id FROM tracks WHERE id = s.scope_id) END
+      WHERE e.kind = 'deliverables' AND e.at > ? AND e.at <= ?
+      ORDER BY a.title, e.at LIMIT 200`,
+  ).bind(since, until).all<DeliverablesLine>()).results;
+}
+
+/** "×2" style counts and how many networks (hashed IPs) it came from, when more than one. */
+const times = (n: number) => (n > 1 ? ` ×${n}` : "");
+const networks = (ips: Set<string | null>) => (ips.size > 1 ? `, from ${ips.size} networks` : "");
+
+function downloadsEmail(env: Env, rows: DownloadLine[], opens: DeliverablesLine[], period: string) {
+  const albums = new Map<string, string>();
+  for (const r of [...rows, ...opens]) albums.set(r.album_id, r.album);
+  const n = rows.length, k = opens.length;
+  const what = [n ? `${n} ${n === 1 ? "file" : "files"} downloaded` : "", k ? `${n ? "deliverables" : "Deliverables"} opened${times(k)}` : ""].filter(Boolean).join(", ");
+  const subject = `${what} ${n ? "from" : "on"} ${albums.size === 1 ? `“${[...albums.values()][0]}”` : `${albums.size} albums`}`;
+  const intro = `${n && k ? "Downloads and deliverables" : n ? "Downloads" : "Deliverables opened"} ${period}:`;
+  const lines = [intro];
+  let html = `<p>${esc(intro)}</p>`;
+  for (const [id, title] of albums) {
+    lines.push("", `${title}  ${albumUrl(env, id)}`);
+    html += `<h3 style="margin:18px 0 6px;font-size:15px"><a href="${esc(albumUrl(env, id))}" style="color:#0f766e">${esc(title)}</a></h3><ul style="padding-left:18px;margin:0">`;
+    // Deliverables opens, one line per link.
+    const byLink = new Map<string, { count: number; ips: Set<string | null> }>();
+    for (const o of opens.filter((o) => o.album_id === id)) {
+      const g = byLink.get(o.label ?? "") ?? { count: 0, ips: new Set() };
+      g.count++; g.ips.add(o.ip_hash); byLink.set(o.label ?? "", g);
     }
-    for (const { d, count } of grouped.values()) {
-      const text = `${d.track} (${vname(d)})${count > 1 ? ` ×${count}` : ""} via “${d.label ?? "Untitled link"}”`;
+    for (const [label, g] of byLink) {
+      const text = `Opened the deliverables link${times(g.count)} via “${label || "Untitled link"}”${networks(g.ips)}`;
+      lines.push(`- ${text}`);
+      html += `<li style="color:#0f766e"><strong>${esc(text)}</strong></li>`;
+    }
+    // One line per track and link: single downloads and zips counted apart.
+    const grouped = new Map<string, { d: DownloadLine; single: number; zip: number; ips: Set<string | null> }>();
+    for (const d of rows.filter((d) => d.album_id === id)) {
+      const key = `${d.track}|${d.version_number}|${d.label ?? ""}`;
+      const g = grouped.get(key) ?? { d, single: 0, zip: 0, ips: new Set() };
+      if (d.via === "zip") g.zip++; else g.single++;
+      g.ips.add(d.ip_hash); grouped.set(key, g);
+    }
+    for (const { d, single, zip, ips } of grouped.values()) {
+      const how = [single ? `on its own${times(single)}` : "", zip ? `in a zip${times(zip)}` : ""].filter(Boolean).join(" and ");
+      const text = `${d.track} (${vname(d)}) via “${d.label ?? "Untitled link"}”: ${how}${networks(ips)}`;
       lines.push(`- ${text}`);
       html += `<li>${esc(text)}</li>`;
     }
@@ -285,8 +314,10 @@ export async function runNotifications(env: Env, at = new Date()): Promise<{ sen
     const downloadsDue = p.downloads === "instant" || (p.downloads === "daily" && dailyDue(p, at, p.downloads_checked_at));
     if (downloadsDue) {
       const rows = await downloadsSince(env.DB, p.downloads_checked_at, until);
-      const ok = !rows.length || await send(env, p.email, ...spread(downloadsEmail(env, rows, p.downloads === "daily" ? "since yesterday" : "in the last few minutes")));
-      if (ok) { await env.DB.prepare("UPDATE notification_prefs SET downloads_checked_at = ? WHERE email = ?").bind(until, p.email).run(); if (rows.length) sent++; }
+      const opens = await deliverablesSince(env.DB, p.downloads_checked_at, until);
+      const any = rows.length + opens.length > 0;
+      const ok = !any || await send(env, p.email, ...spread(downloadsEmail(env, rows, opens, p.downloads === "daily" ? "since yesterday" : "in the last few minutes")));
+      if (ok) { await env.DB.prepare("UPDATE notification_prefs SET downloads_checked_at = ? WHERE email = ?").bind(until, p.email).run(); if (any) sent++; }
     } else if (p.downloads === "off") {
       await env.DB.prepare("UPDATE notification_prefs SET downloads_checked_at = ? WHERE email = ?").bind(until, p.email).run();
     }

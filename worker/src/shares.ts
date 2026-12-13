@@ -164,10 +164,11 @@ export async function shareCard(env: Env, token: string): Promise<{ title: strin
   return { title: newest ? `${name} · ${newest.tag}` : name, description: fullDescription, artwork };
 }
 
-export async function logEvent(env: Env, share: ShareRow, kind: "open" | "play" | "download", versionId: string | null, ip: string | undefined) {
+/** `via`: "zip" for a file sent inside a Download all zip (migration 0023). */
+export async function logEvent(env: Env, share: ShareRow, kind: "open" | "play" | "download" | "deliverables", versionId: string | null, ip: string | undefined, via: "zip" | null = null) {
   const ipHash = ip ? (await sha256Hex(`${ip}:${env.SHARE_SECRET}`)).slice(0, 32) : null;
-  await env.DB.prepare("INSERT INTO events (share_id, kind, version_id, ip_hash, at) VALUES (?,?,?,?,?)")
-    .bind(share.id, kind, versionId, ipHash, now()).run();
+  await env.DB.prepare("INSERT INTO events (share_id, kind, version_id, ip_hash, at, via) VALUES (?,?,?,?,?,?)")
+    .bind(share.id, kind, versionId, ipHash, now(), via).run();
 }
 
 // ---- public manifest ----
@@ -452,7 +453,7 @@ publicShare.get("/:token/download-all", async (c) => {
     }
   }
   const ip = c.req.header("cf-connecting-ip");
-  if (c.req.method !== "HEAD") c.executionCtx.waitUntil(Promise.all(entries.map((e) => logEvent(env, r.share, "download", e.v.id, ip))));
+  if (c.req.method !== "HEAD") c.executionCtx.waitUntil(Promise.all(entries.map((e) => logEvent(env, r.share, "download", e.v.id, ip, "zip"))));
   const title = [m.album?.artist, m.album?.title ?? "Playerr"].filter(Boolean).join(" - ") + (r.share.scope === "track" ? ` - ${m.tracks[0]?.title ?? "track"}` : "");
   const filename = `${title}.zip`.replace(/[\/\\]/g, "_");
   const safe = filename.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'");
@@ -470,14 +471,31 @@ publicShare.get("/:token/download-all", async (c) => {
 
 // ---- comments through a share ----
 
+/** The album a link belongs to (its own, or its track's). */
+async function shareAlbum(env: Env, share: ShareRow): Promise<AlbumRow | null> {
+  const albumId = share.scope === "album" ? share.scope_id
+    : (await env.DB.prepare("SELECT album_id FROM tracks WHERE id = ?").bind(share.scope_id).first<{ album_id: string }>())?.album_id;
+  return albumId ? env.DB.prepare("SELECT * FROM albums WHERE id = ?").bind(albumId).first<AlbumRow>() : null;
+}
+
+// The deliverables button goes through here so the open is logged (and access is
+// re-checked) before the browser is sent on to the external link.
+publicShare.get("/:token/deliverables", async (c) => {
+  const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
+  if (!r.ok) return c.json({ error: r.error }, r.status);
+  const album = await shareAlbum(c.env, r.share);
+  const url = album ? deliverablesState(r.share, album).deliverables_url : null;
+  if (!url) return c.json({ error: "the deliverables aren't available on this link" }, 404);
+  c.executionCtx.waitUntil(logEvent(c.env, r.share, "deliverables", null, c.req.header("cf-connecting-ip")));
+  return new Response(null, { status: 302, headers: { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" } });
+});
+
 // The client approves the album, which unlocks its deliverables link. Once approved it stays
 // approved (a repeat is a no-op); only the admin can reset it.
 publicShare.post("/:token/approve", async (c) => {
   const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
   if (!r.ok) return c.json({ error: r.error }, r.status);
-  const albumId = r.share.scope === "album" ? r.share.scope_id
-    : (await c.env.DB.prepare("SELECT album_id FROM tracks WHERE id = ?").bind(r.share.scope_id).first<{ album_id: string }>())?.album_id;
-  const album = albumId ? await c.env.DB.prepare("SELECT * FROM albums WHERE id = ?").bind(albumId).first<AlbumRow>() : null;
+  const album = await shareAlbum(c.env, r.share);
   if (!album) return c.json({ error: "not found" }, 404);
   if (r.share.scope !== "album" && !album.single) return c.json({ error: "approve from a link to the whole album" }, 403);
   if (!r.share.allow_download) return c.json({ error: "there's nothing to approve on this link" }, 403);

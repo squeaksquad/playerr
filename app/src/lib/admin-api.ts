@@ -31,7 +31,9 @@ export interface Share {
   preview_title: string | null;
 }
 export interface IngestJob { id: string; album_id: string; key: string; filename: string; label: string | null; status: "queued" | "running" | "done" | "error"; message: string | null; track_id: string | null; version_id: string | null; created_at: string; updated_at: string }
-export interface ShareEvent { kind: "open" | "play" | "download"; version_id: string | null; ip_hash: string | null; at: string }
+export interface ShareEvent { kind: "open" | "play" | "download" | "deliverables"; version_id: string | null; ip_hash: string | null; at: string;
+  /** "zip": a file sent in a Download all zip. */
+  via?: "zip" | null }
 
 export class AdminAuthError extends Error {}
 
