@@ -105,8 +105,10 @@ api.post("/albums/:id/tracks", async (c) => {
   if (!body.title?.trim()) return c.json({ error: "title is required" }, 400);
   const album = await c.env.DB.prepare("SELECT id FROM albums WHERE id = ?").bind(albumId).first<{ id: string }>();
   if (!album) return c.json({ error: "album not found" }, 404);
-  // Same title in the same album = same track; a new file becomes a new version.
-  const existing = await c.env.DB.prepare("SELECT * FROM tracks WHERE album_id = ? AND title = ?").bind(albumId, body.title.trim()).first<TrackRow>();
+  // Same title in the same album = same track; a new file becomes a new version. Underscores and
+  // spaces, and case, count as the same, so "Song BDMaster" from a new bounce finds "Song_BDMaster".
+  const existing = await c.env.DB.prepare("SELECT * FROM tracks WHERE album_id = ? AND lower(replace(title, '_', ' ')) = lower(replace(?, '_', ' ')) ORDER BY title = ? DESC, position LIMIT 1")
+    .bind(albumId, body.title.trim(), body.title.trim()).first<TrackRow>();
   if (existing) return c.json(existing, 200);
   let position = body.position;
   if (position === undefined) {
@@ -416,10 +418,19 @@ async function trackVersions(db: D1Database, trackId: string): Promise<VersionRo
   return (await db.prepare("SELECT * FROM versions WHERE track_id = ? ORDER BY version_number").bind(trackId).all<VersionRow>()).results;
 }
 
-/** A track title from a bounce's filename, the way ingest makes one: "03 - Song_Name.wav" → "Song Name". */
+/**
+ * A last word like "BDMaster2", "Mix3" or "JDMix12" numbers the bounce; the player numbers versions
+ * itself, so titles drop it: "Typical JDMix5 BDMaster1" → "Typical JDMix5 BDMaster". Same rule as
+ * strip_bounce_number in ingest/playerr_ingest.py.
+ */
+export function stripBounceNumber(title: string): string {
+  return title.trim().replace(/(\b[a-z]*(?:mix|master|mstr))\d+\s*$/i, "$1");
+}
+
+/** A track title from a bounce's filename, the way ingest makes one: "03 - Song_Name_Master2.wav" → "Song Name Master". */
 function titleFromFilename(name: string): string {
   const stem = name.replace(/\.[^.]*$/, "").replace(/_/g, " ");
-  return (/^\s*\d{1,3}\s*[-. ]+\s*(.+)$/.exec(stem)?.[1] ?? stem).trim();
+  return stripBounceNumber(/^\s*\d{1,3}\s*[-. ]+\s*(.+)$/.exec(stem)?.[1] ?? stem);
 }
 
 const kHz = (rate: number) => `${rate / 1000} kHz`;

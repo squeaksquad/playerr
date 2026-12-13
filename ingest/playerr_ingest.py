@@ -69,13 +69,24 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
+# A last word like "BDMaster2", "Mix3" or "JDMix12" numbers the bounce; the player numbers versions
+# itself (v1, v2), so the title drops that number and the next bounce of the song finds the same track.
+# Keep in step with stripBounceNumber in worker/src/api.ts.
+BOUNCE_NUMBER = re.compile(r"(?i)(\b[a-z]*(?:mix|master|mstr))\d+\s*$")
+
+
+def strip_bounce_number(title: str) -> str:
+    """'Typical JDMix5 BDMaster1' -> 'Typical JDMix5 BDMaster'; only the last word's number goes."""
+    return BOUNCE_NUMBER.sub(r"\1", title.strip())
+
+
 def title_from_filename(path: Path) -> tuple[str, int | None]:
-    """'03 - Song Name.wav' -> ('Song Name', 3); 'Song Name.wav' -> ('Song Name', None)."""
+    """'03 - Song Name_BDMaster2.wav' -> ('Song Name BDMaster', 3); 'Song Name.wav' -> ('Song Name', None)."""
     stem = path.stem.replace("_", " ")  # bounce names often use underscores; titles read better with spaces
     m = re.match(r"^\s*(\d{1,3})\s*[-. ]+\s*(.+)$", stem)
     if m:
-        return m.group(2).strip(), int(m.group(1))
-    return stem.strip(), None
+        return strip_bounce_number(m.group(2)), int(m.group(1))
+    return strip_bounce_number(stem), None
 
 
 # ---------------------------------------------------------------- analysis

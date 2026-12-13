@@ -46,7 +46,12 @@ export PLAYERR_TOKEN=...                        # the Worker's INGEST_TOKEN
 
 Track titles and positions come from filenames: `03 - Song Name.wav` gives
 title "Song Name" at position 3. Without a leading number the track is
-appended.
+appended. Underscores become spaces, and a last word that numbers the bounce
+(letters ending in Mix, Master or Mstr, then digits) loses its number, since
+the player numbers versions itself: `Typical_JDMix5_BDMaster2.wav` gives
+"Typical JDMix5 BDMaster", so it lands on the same track as `..._BDMaster1`
+as its next version. Only the last word changes ("JDMix5" stays). Matching a
+title to a track ignores case and treats `_` and spaces alike.
 
 ## Tested
 
