@@ -1188,6 +1188,12 @@
     .exp { width: 40px; height: 40px; border-radius: 8px; }
     .exp .chev { font-size: 24px; }
   }
+  /* Between phone and desktop (a phone on its side, a small tablet) the fixed columns left the
+     title a few letters wide: drop the format and file name columns and give the title the rest. */
+  @media (min-width: 761px) and (max-width: 1100px) {
+    .c-fmt, .col-fmt, .c-file, .col-file { display: none; }
+    .c-title { width: auto; }
+  }
   /* Phones: each track is a two-line card (title across, then version and loudness) instead of a
      table squeezed to six columns, where titles wrapped a few letters at a time. */
   @media (max-width: 760px) {
