@@ -141,8 +141,9 @@
         <ul class="keylist">
           {#each keys as k (k.id)}
             <li>
-              <span class="kname">{k.name}</span>{#if k.email}<span class="kmeta">{k.email}</span>{/if}
-              <span class="kmeta num">added {when(k.created_at)}{k.last_used_at ? ` · last used ${when(k.last_used_at)}` : ""}</span>
+              <!-- Name over one line of details, so on a phone the dates don't wrap a word at a time. -->
+              <span class="kwho"><span class="kname">{k.name}</span>
+                <span class="kmeta">{k.email ? `${k.email} · ` : ""}added {when(k.created_at)}{k.last_used_at ? ` · last used ${when(k.last_used_at)}` : ""}</span></span>
               {#if confirmRemove === k.id}
                 <span class="confirm">Remove? Browsers signed in with it are signed out.</span>
                 <button class="btn small danger-btn" onclick={() => removeKey(k)}>Remove</button>
@@ -296,7 +297,8 @@
   .keylist li:first-child { border-top: 0; }
   .kname { font-weight: 500; }
   .kmeta { font-size: 12.5px; color: var(--muted); }
-  .kmeta.num { flex: 1; }
+  .kwho { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .kwho .kmeta { overflow-wrap: anywhere; }
   .confirm { font-size: 12.5px; color: var(--bad); }
   .small-link.danger:hover { color: var(--bad); }
   .danger-btn { border-color: var(--bad); color: var(--bad); }

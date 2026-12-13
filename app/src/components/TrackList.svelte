@@ -426,16 +426,17 @@
     /* Long titles wrap onto a second line; the length, Approve and Download stay on the title's row. */
     .title { white-space: normal; overflow-wrap: anywhere; flex: 1 1 auto; }
     .dur { margin-left: 0; }
-    /* With no card edges on these rows, everything lines up with the title's first line
-       (24px tall) instead of centring on a title that wrapped. */
-    .top { align-items: flex-start; }
-    .dur { margin-top: 2px; }
-    .apv, .dl { margin-block: -4px; }
+    /* The number, length, Approve and Download centre on the title, however many lines it
+       wraps to. The body's rows join the card's grid so the number can sit beside the title
+       row alone, not centred on the whole card (version switch, waveform, details). */
+    .top { align-items: center; }
+    .body { display: contents; }
+    li > .play { grid-row: 1; grid-column: 1; align-self: center; margin: 0; }
+    li > .body > * { grid-column: 2; }
     /* A slimmer number column; no "1 version" or "Version" labels. Only the
        selected track shows its version switch and file details; the others are one line. */
-    li { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; padding: 10px 10px 10px 6px; }
+    li { grid-template-columns: 36px minmax(0, 1fr); gap: 6px 10px; padding: 10px 10px 10px 6px; }
     .play { width: 36px; height: 36px; }
-    .body { gap: 6px; }
     .top { gap: 8px; }
 
     .versions .label { display: none; }
@@ -444,7 +445,7 @@
     /* The player bar already shows the current track's waveform, so the rows don't repeat it. */
     li :global(.wave) { display: none; }
     li:not(.head) { padding-block: 6px; align-items: start; }
-    li:not(.head) .play { width: 32px; height: 32px; margin: -4px 2px 0; }
+    li:not(.head) > .play { width: 32px; height: 32px; margin: 0 2px; }
     /* Row actions are quiet icons; an approved track's check is filled. */
     .apv, .dl { background: transparent; border-color: transparent; }
     .apv:not(.on) { color: var(--faint); }
