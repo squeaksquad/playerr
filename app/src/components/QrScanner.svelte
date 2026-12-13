@@ -42,6 +42,8 @@
 <div class="scrim" role="dialog" aria-modal="true" aria-label="Scan a QR code">
   <div class="panel">
     <div class="top"><span class="eyebrow">Point at the QR code on the other screen</span><button class="btn small" onclick={onclose}>Cancel</button></div>
+    <!-- Where the code comes from: this site's home page on the other screen (whatever host serves it). -->
+    <p class="how">On the other screen, go to <strong>{location.host}</strong> and choose <strong>Open from my phone</strong>.</p>
     <!-- svelte-ignore a11y_media_has_caption -->
     <video bind:this={video} playsinline muted></video>
     <canvas bind:this={canvas} hidden></canvas>
@@ -54,5 +56,7 @@
   .panel { width: min(520px, 100%); background: var(--panel); border-radius: var(--radius); padding: 14px; display: grid; gap: 10px; }
   .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); background: #000; }
+  .how { margin: 0; font-size: 14px; color: var(--muted); }
+  .how strong { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
   .err { color: var(--bad); margin: 0; }
 </style>

@@ -93,8 +93,9 @@ decoder gap; album loop starts over from the first track when the last one
 ends. Both are implemented in the engine, not the page.
 
 **QR handoff.** The landing page's "Open from my phone" shows a QR code;
-the share page's "Send to another screen" opens the camera (jsQR) and
-sends the current link to that screen. `Handoff.svelte` covers the native
+the share page's "Send to another screen" opens the camera (jsQR), with a
+line telling the other screen to go to this site (`location.host`) and choose
+"Open from my phone", and sends the current link to that screen. `Handoff.svelte` covers the native
 camera-app path. Opened share links are remembered per device in
 localStorage for that list.
 
@@ -167,9 +168,15 @@ album once signed in). A collaborator signed in on the device who opens the
 client's link gets the same there: their panel, and approvals on the artist's
 behalf (the page checks `/m/me` only if this device has signed someone in as a
 collaborator). A one-song link still holds only that song, for everyone; a
-collaborator on it gets **Open the full album** (`/projects/<album id>`), and
-its sign-in link adds `&album=<id>` so that signing in from it lands on the
-whole album (only if they're on that album; otherwise back to the link). With "can add links" they also get **Your deliverables**
+collaborator on it gets **Open the full album** (`/projects/<album id>`). The
+sign-in link carries `&album=<id>` (plus `&track=1` from a one-song link, so
+signing in from it lands on the whole album). Someone already signed in, or
+signing in, with an address that isn't on that album stays on `/projects`
+with "Not on this album", naming the address, and **Use another address**
+(sign out, keeping the way back) instead of bouncing to the same page. An
+admin who reaches `/projects` (already signed in, or signing in there with an
+admin address) goes to that album's admin page (`/admin/albums/<id>`), else
+`/admin`. With "can add links" they also get **Your deliverables**
 (`CollaboratorPanel.svelte`) above the tracks: name, https link, whole album or
 one track, each marked "visible to the client" or "shows once approved". On
 every player, collaborators' links show as extra buttons under the status

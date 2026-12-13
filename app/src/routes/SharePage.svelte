@@ -168,7 +168,7 @@
         {#if collab}<nav class="adminnav">
           {#if !member && player.manifest?.share.scope === "track"}<a class="fullalbum" href="/projects/{collab.albumId}" onclick={(e) => { e.preventDefault(); onnavigate(`/projects/${collab.albumId}`); }} title="This link has one song; as a collaborator you can play the whole album">Open the full album</a>{/if}
           <a href="/projects" onclick={(e) => { e.preventDefault(); onnavigate("/projects"); }}>Your projects</a></nav>
-        {:else if !isAdmin}<nav class="adminnav"><a href="/projects?return={encodeURIComponent(`/s/${token}`)}{player.manifest?.share.scope === "track" && player.manifest.album ? `&album=${player.manifest.album.id}` : ""}" title="For the people working on this project: sign in with the address you were added with">Collaborator? Sign in</a></nav>{/if}
+        {:else if !isAdmin}<nav class="adminnav"><a href="/projects?return={encodeURIComponent(`/s/${token}`)}{player.manifest?.album ? `&album=${player.manifest.album.id}${player.manifest.share.scope === "track" ? "&track=1" : ""}` : ""}" title="For the people working on this project: sign in with the address you were added with">Collaborator? Sign in</a></nav>{/if}
         {#if isAdmin}
           <nav class="adminnav">
             <a href="/admin" onclick={(e) => { e.preventDefault(); onnavigate("/admin"); }}>Albums</a>

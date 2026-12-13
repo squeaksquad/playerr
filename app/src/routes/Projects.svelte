@@ -5,14 +5,20 @@
   // with a one-time code to that address; an album opens in the same player
   // clients get, plus their deliverables links when they may add them.
   import { member, MEMBER_EMAIL_KEY, MemberAuthError, type MemberAlbum } from "../lib/member-api.ts";
-  import { passkeyAuth } from "../lib/admin-api.ts";
+  import { admin, passkeyAuth } from "../lib/admin-api.ts";
   import SharePage from "./SharePage.svelte";
 
   let { albumId, onnavigate }: { albumId: string | null; onnavigate: (to: string) => void } = $props();
   // "Collaborator? Sign in" on a client's link comes here with ?return=/s/<token>, and goes back once signed in.
-  // From a one-song link it also carries &album=<id>: a collaborator on that album goes to the whole album instead.
-  const back = (() => { const r = new URLSearchParams(location.search).get("return") ?? ""; return /^\/s\/[A-Za-z0-9_-]{20,24}$/.test(r) ? r : null; })();
-  const backAlbum = new URLSearchParams(location.search).get("album");
+  // It also carries &album=<id>: someone signed in who isn't on that album stays here and is told so (going
+  // back would just show the same page again). From a one-song link (&track=1) a collaborator on the album
+  // goes to the whole album instead.
+  const params = new URLSearchParams(location.search);
+  const back = (() => { const r = params.get("return") ?? ""; return /^\/s\/[A-Za-z0-9_-]{20,24}$/.test(r) ? r : null; })();
+  const backAlbum = params.get("album");
+  const backTrack = params.get("track") === "1";
+  /** Signed in, but not as a collaborator on the album they came from. */
+  let notOnBack = $state(false);
 
   let state = $state<"loading" | "signin" | "ready" | "error">("loading");
   let me = $state<{ email: string; albums: MemberAlbum[] } | null>(null);
@@ -20,11 +26,18 @@
   let token = $state<string | null>(null);
   let tokenFor = $state<string | null>(null);
 
+  /** Where an admin goes: the album they came from in admin, else the album list. */
+  const adminHome = () => (backAlbum ? `/admin/albums/${encodeURIComponent(backAlbum)}` : "/admin");
   async function load() {
+    // An admin who lands here ("Collaborator? Sign in" shows when the link's page didn't see the admin
+    // session, e.g. a link opened from another app) belongs in admin, not on the collaborator sign-in.
+    if (await admin.whoami().then(() => true, () => false)) { location.assign(adminHome()); return; }
     try {
       me = await member.me();
       try { localStorage.setItem(MEMBER_EMAIL_KEY, me.email); } catch { /* private mode */ }
-      if (back) { location.assign(backAlbum && me.albums.some((a) => a.id === backAlbum) ? `/projects/${encodeURIComponent(backAlbum)}` : back); return; }
+      const onAlbum = !!backAlbum && me.albums.some((a) => a.id === backAlbum);
+      if (back && (onAlbum || !backAlbum)) { location.assign(onAlbum && backTrack ? `/projects/${encodeURIComponent(backAlbum!)}` : back); return; }
+      notOnBack = !!back;
       state = "ready";
     }
     catch (e) { if (e instanceof MemberAuthError) state = "signin"; else { state = "error"; error = (e as Error).message; } }
@@ -54,10 +67,12 @@
     busy = true; error = null;
     try {
       const who = await passkeyAuth.emailVerify(email.trim(), code);
-      if (who.admin) { location.assign("/admin"); return; } // an admin sees everything there
+      if (who.admin) { location.assign(adminHome()); return; } // an admin sees everything there
       state = "loading"; await load();
     } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
+  /** Signed in with an address that isn't on this album: sign out and sign in again, keeping the way back. */
+  async function switchAddress() { try { localStorage.removeItem(MEMBER_EMAIL_KEY); } catch { /* private mode */ } await passkeyAuth.signOut(); me = null; notOnBack = false; email = ""; step = "email"; code = ""; state = "signin"; }
   async function signOut() { try { localStorage.removeItem(MEMBER_EMAIL_KEY); } catch { /* private mode */ } await passkeyAuth.signOut(); me = null; token = null; tokenFor = null; step = "email"; code = ""; state = "signin"; onnavigate("/projects"); }
 </script>
 
@@ -85,6 +100,16 @@
         </form>
       {/if}
       {#if error}<p class="err">{error}</p>{/if}
+    </div>
+  </main>
+{:else if notOnBack && back}
+  <main class="center">
+    <div class="card">
+      <div class="eyebrow">Playerr · collaborators</div>
+      <h1>Not on this album</h1>
+      <p class="muted">You're signed in as <strong>{me?.email}</strong>, which isn't a collaborator on this album. Sign in with the address you were added with, or ask the engineer to add this one.</p>
+      <button class="btn primary" onclick={switchAddress}>Use another address</button>
+      <p class="muted"><a href={back}>Back to the album</a> · <a href="/projects" onclick={(e) => { e.preventDefault(); notOnBack = false; onnavigate("/projects"); }}>Your projects</a></p>
     </div>
   </main>
 {:else if albumId}
