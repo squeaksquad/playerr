@@ -250,6 +250,23 @@ message.
 Standing up your own copy on your own Cloudflare account and domain, in
 order from scratch.
 
+### Having a coding agent do it
+
+Most of this is command-line work an agent (Claude Code or similar) can do
+in a clone of this repo. Some steps only you can do, in a browser: signing in
+to Cloudflare, the paid plan, putting your domain on the account, onboarding
+the domain for email, and creating your passkey. A prompt to start from:
+
+> Set up my own Playerr deployment by following "Self-hosting" in
+> worker/README.md, step by step. My hostname is `playerr.<my domain>` and
+> my admin email is `<my email>`. Check "What you need" first and tell me
+> what's missing. Do the command-line steps yourself; when a step needs me
+> in a browser, stop, tell me exactly what to click, and wait. Never print
+> secret values: generate the two secrets into `worker/.secrets.local` and
+> pipe them to `wrangler secret put`. When it's deployed, run the checks in
+> step 8, then remind me to save `wrangler.jsonc` and `.secrets.local` in my
+> password manager.
+
 ### What you need
 
 - A Cloudflare account on the **Workers Paid** plan (the ingest container
@@ -311,11 +328,14 @@ delete the `send_email` line.
 ```bash
 npm run db:migrate                          # all migrations, to the remote D1
 cd ../app && npm install && npm run build   # dist/, which the Worker serves
-cd ../worker && npx wrangler deploy
+cd ../worker && npm run deploy
 ```
 
-The deploy creates the custom-domain DNS record and certificate; the
-hostname can take a minute or two to answer.
+`npm run deploy` first runs `scripts/check-config.mjs`, which stops if your
+`wrangler.jsonc` is missing a setting the template has or still contains a
+placeholder, then runs `wrangler deploy`. The deploy creates the
+custom-domain DNS record and certificate; the hostname can take a minute or
+two to answer.
 
 ### 5. Set the two secrets
 
@@ -374,7 +394,7 @@ Backups: [../backup/README.md](../backup/README.md) pulls the R2 bucket and
 the D1 database onto a machine you own, nightly, with read-only tokens.
 
 Updating later: `git pull`, `npm run db:migrate` if there are new files in
-`migrations/`, build the app, `npx wrangler deploy`.
+`migrations/`, build the app, `npm run deploy`.
 
 ## Production
 
@@ -387,7 +407,7 @@ are in your `wrangler.jsonc`.
   put`; keep their values in `.secrets.local` (gitignored, mode 600). Use the token with the CLI:
   `PLAYERR_API=https://playerr.example.com PLAYERR_TOKEN=… ./playerr_ingest.py …`
 - Deploy: build the app (`cd ../app && npm run build`), then
-  `npx wrangler deploy` (Docker must be running; if wrangler can't find it,
+  `npm run deploy` (Docker must be running; if wrangler can't find it,
   set `WRANGLER_DOCKER_BIN`, e.g.
   `/Applications/Docker.app/Contents/Resources/bin/docker`). Migrations:
   `npm run db:migrate`.

@@ -70,7 +70,7 @@ cd engine-prototype && node scripts/test-worklet.mjs # and the other scripts/tes
 
 ```bash
 cd app && npm run build
-cd ../worker && npx wrangler deploy
+cd ../worker && npm run deploy     # checks wrangler.jsonc, then wrangler deploy
 ```
 
 Migrations go out with `npm run db:migrate` in `worker/`. See
@@ -78,7 +78,8 @@ Migrations go out with `npm run db:migrate` in `worker/`. See
 Cloudflare Access.
 
 To run your own copy on your own Cloudflare account and domain, follow
-[Self-hosting](worker/README.md#self-hosting).
+[Self-hosting](worker/README.md#self-hosting). It includes a prompt for
+having a coding agent do most of the setup.
 
 ## Secrets
 
@@ -87,6 +88,46 @@ by git. So is `worker/wrangler.jsonc`, each deployment's own config (domain,
 D1 id, sender addresses); `wrangler.example.jsonc` is the template. Keep it
 that way: nothing in this repo should contain a token, a share link or
 client audio.
+
+Those three files exist only where you put them, so keep a copy of each in a
+password manager and update it whenever one changes. That copy is the source
+of truth for your deployment.
+
+## Working from another computer
+
+The repo has the code; your deployment's config and secrets come from your
+password manager.
+
+To edit code and push:
+
+1. Clone the repo and sign in to GitHub.
+2. Set the commit email for the clone if you keep your address private; it is
+   a per-clone setting (`git config user.email <your GitHub no-reply address>`).
+3. `npm install` in `app/`, `worker/` and `engine-prototype/`.
+
+To run locally or deploy, also:
+
+4. Put your saved `wrangler.jsonc`, `.secrets.local` and `.dev.vars` into
+   `worker/`.
+5. `cd worker && npx wrangler login` with your Cloudflare account.
+6. Install Node and Docker (Docker must be running for a deploy), and
+   `ffmpeg` and `flac` for the ingest CLI.
+
+Before deploying from any machine, make sure its `worker/wrangler.jsonc` is
+the current one:
+
+- Compare it with the copy in your password manager. If they differ, work out
+  which is newer before deploying; a deploy from a stale file silently undoes
+  the newer settings.
+- `npm run deploy` in `worker/` first compares its settings with
+  `wrangler.example.jsonc` and stops if a binding or var from the template
+  is missing: the code now expects something your config doesn't provide.
+  Add it. (`npm run check:config` runs the comparison alone.)
+- After changing it, save the new version back to the password manager, and
+  refresh it on your other machines.
+
+Local test data (the dev database and audio under `worker/.wrangler/`) does
+not travel; production data is unaffected.
 
 ## License
 

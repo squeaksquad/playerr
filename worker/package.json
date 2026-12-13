@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "check:config": "node scripts/check-config.mjs",
+    "predeploy": "npm run check:config",
     "deploy": "wrangler deploy",
     "types": "wrangler types",
     "check": "tsc --noEmit",

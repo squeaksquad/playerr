@@ -88,14 +88,23 @@ folder you touched, and for engine changes the matching `scripts/test-*.mjs`.
   for browser testing start a worker with throwaway `--var INGEST_TOKEN:…
   --var SHARE_SECRET:…` (they override `.dev.vars`).
 - Don't deploy, run `db:migrate` (remote), or call the production API unless
-  asked. Deploy is `cd app && npm run build`, then `npx wrangler deploy` in
-  `worker/`.
+  asked. Deploy is `cd app && npm run build`, then `npm run deploy` in
+  `worker/` (not bare `wrangler deploy`, which skips the config check).
 - `worker/wrangler.jsonc` is this deployment's config and is gitignored;
   `wrangler.example.jsonc` is the committed template with placeholders. A new
   binding, var or limit goes in both. Keep real hostnames, ids and addresses
   out of the template, READMEs and commits (docs use `playerr.example.com`).
-  It exists only on this machine: when it or a secret changes, update the
-  backup copy in the password manager in the same change.
+- **Keep `wrangler.jsonc` current, and check before trusting it.** It and the
+  secrets files live only on each machine plus a copy in the owner's password
+  manager app, which is the source of truth (ask the user which app and
+  item if you don't know; compare by hash, never print values). When one of
+  them changes, update that copy in the same change. Before a deploy, on a new machine, or when the file is
+  missing or lacks a setting the template has, compare the local file with
+  the saved copy and with `wrangler.example.jsonc` (`npm run check:config`
+  in `worker/` does the template half, and runs before `npm run deploy`).
+  If they disagree, don't
+  guess and don't deploy: say what differs, work out which is newer, and
+  agree the way forward with the user.
 - Don't commit client audio or client names. Fixtures are generated tones;
   make new ones with ffmpeg.
 
