@@ -1,4 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#5AD1C8"/>
-  <path d="M24 17.5v29l23-14.5z" fill="#F5F7F9"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -6 192 192">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5AD1C8"/><stop offset="1" stop-color="#3D7FD6"/></linearGradient>
+    <radialGradient id="glow" cx=".3" cy=".25" r=".65"><stop offset="0" stop-color="#B8F5DC" stop-opacity=".85"/><stop offset="1" stop-color="#B8F5DC" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glow3" cx="0" cy="0" r=".45"><stop offset="0" stop-color="#8A4FE0" stop-opacity=".7"/><stop offset=".55" stop-color="#7A5CE0" stop-opacity=".25"/><stop offset="1" stop-color="#7A5CE0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glow2" cx=".95" cy=".95" r=".8"><stop offset="0" stop-color="#8A4FE0" stop-opacity=".85"/><stop offset=".5" stop-color="#7A5CE0" stop-opacity=".35"/><stop offset="1" stop-color="#7A5CE0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="vignette" cx=".5" cy=".42" r=".75"><stop offset=".6" stop-color="#0A1E3A" stop-opacity="0"/><stop offset="1" stop-color="#0A1E3A" stop-opacity=".32"/></radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".42"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".04"/></linearGradient>
+    <linearGradient id="tri" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".45" stop-color="#EEF5FA"/><stop offset="1" stop-color="#AFC8E0"/></linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8FA9C8"/><stop offset="1" stop-color="#5E7AA6"/></linearGradient>
+    <filter id="trigrain" filterUnits="userSpaceOnUse" x="0" y="0" width="180" height="180"><feTurbulence type="fractalNoise" baseFrequency="1.4" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 .3  0 0 0 0 .38  0 0 0 0 .55  0 0 0 .42 -.1"/><feComposite in2="SourceAlpha" operator="in"/></filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur in="SourceAlpha" stdDeviation="5"/><feOffset dy="6" result="b"/><feFlood flood-color="#0B1E45" flood-opacity=".6"/><feComposite in2="b" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <clipPath id="tile"><rect width="180" height="180" rx="40"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+  <rect width="180" height="180" fill="url(#bg)"/>
+  <rect width="180" height="180" fill="url(#glow)"/>
+  <rect width="180" height="180" fill="url(#glow2)"/>
+  <rect width="180" height="180" fill="url(#glow3)"/>
+  <rect width="180" height="180" fill="url(#vignette)"/>
+  <path d="M0 0H180V78C130 96 50 96 0 84Z" fill="url(#gloss)"/>
+  <g filter="url(#shadow)">
+    <path d="M73.2 58.9V121.1L122.5 90Z" fill="url(#lip)" stroke="url(#lip)" stroke-width="12" stroke-linejoin="round" transform="translate(0 1.8)"/>
+    <path d="M73.2 58.9V121.1L122.5 90Z" fill="url(#tri)" stroke="url(#tri)" stroke-width="12" stroke-linejoin="round"/>
+  </g>
+  <path d="M73.2 58.9V121.1L122.5 90Z" fill="#000" stroke="#000" stroke-width="12" stroke-linejoin="round" filter="url(#trigrain)"/>
+  </g>
 </svg>
