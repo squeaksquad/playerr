@@ -200,12 +200,12 @@
 
     <section>
       <div class="sub-h">Links</div>
-      <div class="tablewrap"><table>
+      <div class="tablewrap"><table class="links">
         <thead><tr><th>Link</th><th class="r">Opens</th><th class="r">Plays</th><th class="r">Downloads</th><th class="r wide">Deliverables</th><th class="r">People</th><th class="r">Last</th></tr></thead>
         <tbody>
           {#each byShare as s (s.id)}
             <tr><td class="t">{s.name} <span class="muted">· {s.scope}</span>{#if s.revoked} <span class="tag">revoked</span>{/if}</td>
-              <td class="r num">{s.opens}</td><td class="r num">{s.plays}</td><td class="r num">{s.downloads}</td><td class="r num wide">{s.deliverables}</td><td class="r num">{s.people}</td><td class="r muted">{ago(s.last)}</td></tr>
+              <td class="r num" data-label="Opens">{s.opens}</td><td class="r num" data-label="Plays">{s.plays}</td><td class="r num" data-label="Downloads">{s.downloads}</td><td class="r num wide">{s.deliverables}</td><td class="r num" data-label="People">{s.people}</td><td class="r muted" data-label="Last">{ago(s.last)}</td></tr>
           {/each}
         </tbody>
       </table></div>
@@ -288,7 +288,8 @@
   td { padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   tbody tr:last-child > td { border-bottom: 0; }
   th.r, td.r { text-align: right; }
-  td.t { white-space: normal; overflow-wrap: anywhere; width: 100%; }
+  /* break-word, not anywhere: the column can't shrink below its longest word (a phone left one letter per line). */
+  td.t { white-space: normal; overflow-wrap: break-word; width: 100%; }
   tr.quiet td { color: var(--faint); }
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
   .pair > * { min-width: 0; }
@@ -304,5 +305,14 @@
     th, td { padding: 8px 6px; }
     .recent li { grid-template-columns: 1fr; }
     .recent .when { grid-row: auto; font-size: 12px; }
+    /* Phones: each link is a card, its name across the top and its counts labeled beneath; six columns left the name a few letters wide. */
+    table.links, table.links tbody { display: block; }
+    table.links thead { display: none; }
+    table.links tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 4px 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+    table.links tr:last-child { border-bottom: 0; }
+    table.links td { display: block; padding: 0; border: 0; text-align: left; }
+    table.links td.wide { display: none; }
+    table.links td.t { grid-column: 1 / -1; font-weight: 500; }
+    table.links td[data-label]::before { content: attr(data-label); display: block; font-size: 10.5px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   }
 </style>
