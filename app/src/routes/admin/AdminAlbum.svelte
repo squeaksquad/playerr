@@ -861,6 +861,7 @@
           {#each shares as s (s.id)}
             <li class:revoked={!!s.revoked_at}>
               <div class="sline">
+                <span class="stags">
                 <span class="slabel">{s.label ?? "Untitled link"}</span>
                 <span class="tag">{scopeName(s)}</span>
                 {#if s.preview_title}<span class="tag" title="Preview title: what Messages, Slack and email show">“{s.preview_title}”</span>{/if}
@@ -868,8 +869,11 @@
                 {#if s.has_password}<span class="tag">password</span>{/if}
                 {#if s.expires_at}<span class="tag num">expires {when(s.expires_at)}</span>{/if}
                 {#if s.revoked_at}<span class="tag bad">revoked</span>{/if}
-                <span class="spacer"></span>
-                <span class="date num">{when(s.created_at)}</span>
+                <span class="date num narrowdate">{when(s.created_at)}</span>
+                </span>
+                <!-- Actions in their own block, so they keep their place however long the label and tags are. -->
+                <span class="sacts">
+                <span class="date num widedate">{when(s.created_at)}</span>
                 {#if !s.revoked_at && s.link_available}
                   <button class="btn small" onclick={() => copyLink(s)}>Copy link</button>
                   <button class="btn small" onclick={() => openLink(s)}>Open</button>
@@ -887,6 +891,7 @@
                     <button class="small-link danger" onclick={() => revoke(s)}>revoke</button>
                   {/if}
                 {/if}
+                </span>
               </div>
               {#if editing?.id === s.id}
                 <form class="editform" onsubmit={(e) => { e.preventDefault(); void saveEdit(); }}>
@@ -1110,6 +1115,9 @@
   .editactions { display: flex; gap: 12px; align-items: center; }
   .sline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
   .slabel { font-weight: 500; }
+  .stags { flex: 1 1 320px; min-width: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .sacts { flex: none; margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .narrowdate { display: none; }
   .spacer { flex: 1; }
   .gap { width: 16px; }
   .date { color: var(--muted); font-size: 12.5px; }
@@ -1144,5 +1152,14 @@
     .trackok { margin: 4px 6px 0 0; }
     .hint.fold { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; cursor: pointer; }
     .hint.fold:global(.unfolded) { -webkit-line-clamp: unset; line-clamp: none; }
+  }
+  /* Phones: label and tags (with the date) on top, then the buttons on a row of their own, always in
+     the same place: Copy link, Open, Edit at the left, revoke at the right. */
+  @media (max-width: 760px) {
+    .sline { flex-direction: column; align-items: stretch; }
+    .stags { flex: none; }
+    .sacts { margin-left: 0; }
+    .sacts .gap { flex: 1; }
+    .narrowdate { display: inline; } .widedate { display: none; }
   }
 </style>
