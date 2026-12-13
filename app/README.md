@@ -161,7 +161,10 @@ shows as approved by "<name>, for the artist". Every share page has a small
 album once signed in). A collaborator signed in on the device who opens the
 client's link gets the same there: their panel, and approvals on the artist's
 behalf (the page checks `/m/me` only if this device has signed someone in as a
-collaborator). With "can add links" they also get **Your deliverables**
+collaborator). A one-song link still holds only that song, for everyone; a
+collaborator on it gets **Open the full album** (`/projects/<album id>`), and
+its sign-in link adds `&album=<id>` so that signing in from it lands on the
+whole album (only if they're on that album; otherwise back to the link). With "can add links" they also get **Your deliverables**
 (`CollaboratorPanel.svelte`) above the tracks: name, https link, whole album or
 one track, each marked "visible to the client" or "shows once approved". On
 every player, collaborators' links show as extra buttons under the status

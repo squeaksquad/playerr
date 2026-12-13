@@ -10,7 +10,9 @@
 
   let { albumId, onnavigate }: { albumId: string | null; onnavigate: (to: string) => void } = $props();
   // "Collaborator? Sign in" on a client's link comes here with ?return=/s/<token>, and goes back once signed in.
+  // From a one-song link it also carries &album=<id>: a collaborator on that album goes to the whole album instead.
   const back = (() => { const r = new URLSearchParams(location.search).get("return") ?? ""; return /^\/s\/[A-Za-z0-9_-]{20,24}$/.test(r) ? r : null; })();
+  const backAlbum = new URLSearchParams(location.search).get("album");
 
   let state = $state<"loading" | "signin" | "ready" | "error">("loading");
   let me = $state<{ email: string; albums: MemberAlbum[] } | null>(null);
@@ -22,7 +24,7 @@
     try {
       me = await member.me();
       try { localStorage.setItem(MEMBER_EMAIL_KEY, me.email); } catch { /* private mode */ }
-      if (back) { location.assign(back); return; }
+      if (back) { location.assign(backAlbum && me.albums.some((a) => a.id === backAlbum) ? `/projects/${encodeURIComponent(backAlbum)}` : back); return; }
       state = "ready";
     }
     catch (e) { if (e instanceof MemberAuthError) state = "signin"; else { state = "error"; error = (e as Error).message; } }

@@ -165,8 +165,10 @@
       </div>
       <div class="right">
         {#if !isAdmin}<div class="eyebrow narrow">{shareLabel}</div>{/if}
-        {#if collab}<nav class="adminnav"><a href="/projects" onclick={(e) => { e.preventDefault(); onnavigate("/projects"); }}>Your projects</a></nav>
-        {:else if !isAdmin}<nav class="adminnav"><a href="/projects?return={encodeURIComponent(`/s/${token}`)}" title="For the people working on this project: sign in with the address you were added with">Collaborator? Sign in</a></nav>{/if}
+        {#if collab}<nav class="adminnav">
+          {#if !member && player.manifest?.share.scope === "track"}<a class="fullalbum" href="/projects/{collab.albumId}" onclick={(e) => { e.preventDefault(); onnavigate(`/projects/${collab.albumId}`); }} title="This link has one song; as a collaborator you can play the whole album">Open the full album</a>{/if}
+          <a href="/projects" onclick={(e) => { e.preventDefault(); onnavigate("/projects"); }}>Your projects</a></nav>
+        {:else if !isAdmin}<nav class="adminnav"><a href="/projects?return={encodeURIComponent(`/s/${token}`)}{player.manifest?.share.scope === "track" && player.manifest.album ? `&album=${player.manifest.album.id}` : ""}" title="For the people working on this project: sign in with the address you were added with">Collaborator? Sign in</a></nav>{/if}
         {#if isAdmin}
           <nav class="adminnav">
             <a href="/admin" onclick={(e) => { e.preventDefault(); onnavigate("/admin"); }}>Albums</a>
@@ -229,6 +231,7 @@
   .adminnav { display: flex; gap: 14px; font-size: 13px; }
   .adminnav a { color: var(--muted); white-space: nowrap; }
   .adminnav a:hover { color: var(--accent); }
+  .adminnav a.fullalbum { color: var(--accent); }
   .note { max-width: 1600px; margin: 0 auto 12px; padding: 0 clamp(16px, 3vw, 48px); color: var(--accent); font-size: 14px; }
   .note.offline { color: var(--warn); }
   main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 24px; padding: 0 clamp(16px, 3vw, 48px) calc(var(--transport-h, 120px) + 28px); max-width: 1600px; width: 100%; margin: 0 auto; align-content: start; }
@@ -244,12 +247,13 @@
      narrow column beside it that wraps every word; the artwork centres on the title. */
   @media (max-width: 600px) {
     header { flex-direction: column; align-items: stretch; gap: 14px; padding-top: 16px; }
-    .right { order: -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .right { order: -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
     .right .btn { margin-left: auto; white-space: nowrap; }
     .long { display: none; }
     .short { display: inline; }
     .wide { display: none; }
-    .narrow { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* Its own line, so the links and button beside it can't squeeze the label to a letter. */
+    .narrow { display: block; flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .titleblock { align-items: center; gap: 14px; }
     h1 { font-size: 26px; margin-top: 0; line-height: 1.2; }
   }
