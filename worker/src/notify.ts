@@ -88,7 +88,7 @@ interface TrackApprovalLine extends Numbered { album_id: string; album: string; 
  *  whole album are left to that email. */
 async function trackApprovalsSince(db: D1Database, since: string, until: string): Promise<TrackApprovalLine[]> {
   return (await db.prepare(
-    `SELECT a.id AS album_id, a.title AS album, t.title AS track, v.version_number, v.rough, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1 AND r.version_number < v.version_number) AS roughs_before, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1) AS roughs, t.approved_by, t.approved_at, s.label
+    `SELECT a.id AS album_id, a.title AS album, t.title AS track, v.version_number, v.rough, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1 AND r.version_number < v.version_number) AS roughs_before, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1) AS roughs, t.approved_by, t.approved_at, CASE WHEN s.collaborator_id IS NULL THEN s.label END AS label
        FROM tracks t JOIN albums a ON a.id = t.album_id
        LEFT JOIN versions v ON v.id = t.approved_version_id LEFT JOIN shares s ON s.id = t.approved_share_id
       WHERE t.approved_at > ? AND t.approved_at <= ? AND t.approved_share_id IS NOT NULL
@@ -212,7 +212,7 @@ function downloadsEmail(env: Env, rows: DownloadLine[], opens: DeliverablesLine[
 /** Email every admin who wants approvals, and the album's collaborators. Called (in waitUntil) when a client approves an album. */
 export async function notifyApproval(env: Env, albumId: string): Promise<void> {
   const a = await env.DB.prepare(
-    "SELECT a.id, a.title, a.artist, a.approved_by, a.approved_at, a.deliverables_url, s.label FROM albums a LEFT JOIN shares s ON s.id = a.approved_share_id WHERE a.id = ?",
+    "SELECT a.id, a.title, a.artist, a.approved_by, a.approved_at, a.deliverables_url, CASE WHEN s.collaborator_id IS NULL THEN s.label END AS label FROM albums a LEFT JOIN shares s ON s.id = a.approved_share_id WHERE a.id = ?",
   ).bind(albumId).first<{ id: string; title: string; artist: string | null; approved_by: string | null; approved_at: string | null; deliverables_url: string | null; label: string | null }>();
   if (!a?.approved_at) return;
   const waiting = a.deliverables_url ? 0 : ((await env.DB.prepare("SELECT COUNT(*) AS n FROM deliverables_requests WHERE album_id = ? AND notified_at IS NULL").bind(a.id).first<{ n: number }>())?.n ?? 0);

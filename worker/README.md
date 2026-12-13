@@ -171,6 +171,14 @@ clients see beside their links). Every collaborator:
   `playerr_member` cookie, hashed in `member_sessions`, which `requireAdmin`
   never reads, so it can't reach `/api`. It opens only `/m`.
 
+Any collaborator can also **approve on the artist's behalf**, the album or a
+track, after confirming in the page (`/m` requires `on_behalf: true`). It's
+credited "<name>, for the artist" and otherwise counts as the client's
+approval: the same emails (without a "via" link label), unlocks and
+take-back rule for tracks. While a collaborator on the album is signed in on a
+browser, the client's own approve routes refuse that browser (403), so an
+approval through the artist's link can't pass as the artist's.
+
 One marked **can add links** also gets a panel on their player to add, rename
 and remove their own deliverables links (`deliverable_links`: label, https
 URL, the whole album or one track; 20 each). Clients see them under the same
@@ -198,6 +206,8 @@ show in the downloads email "via “<name> (collaborator)”".
 | GET | `/api/albums/:id` | also returns `collaborators` (with `signed_in`) and `collaborator_links` |
 | GET | `/m/me` | the signed-in collaborator's albums |
 | POST | `/m/albums/:id/open` | `{token}` of the share behind their player |
+| POST | `/m/albums/:id/approve` | `{on_behalf: true}`: approve the album for the artist |
+| POST, DELETE | `/m/tracks/:id/approve` | `{on_behalf: true, version_id}`: approve a track for the artist; DELETE takes a track approval back (until the album is approved) |
 | POST | `/m/albums/:id/links` | `{label, url, track_id?}` (can add links only) |
 | PATCH, DELETE | `/m/links/:id` | `{label?, url?}`; their own links only |
 

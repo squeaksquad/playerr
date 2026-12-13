@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { makeZip, predictLength } from "client-zip";
 import { now, type AlbumRow, type TrackRow, type VersionRow } from "./db.ts";
+import { checkMemberSession } from "./auth.ts";
 import { notifyApproval, notifyDeliverables, notifyTrackApproval } from "./notify.ts";
 import { albumLinks, type CollaboratorRow, type LinkRow } from "./collaborators.ts";
 import { wavSize, wavStream, wavSupported } from "./wav.ts";
@@ -540,6 +541,14 @@ publicShare.get("/:token/deliverables", async (c) => {
   return new Response(null, { status: 302, headers: { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" } });
 });
 
+/** A collaborator on this album is signed in on this browser: an approval through the client's
+ *  link would pass as the client's, so they approve on the artist's behalf through /m instead. */
+const ON_BEHALF = "you're signed in as a collaborator: approve on behalf of the artist instead";
+async function collaboratorHere(c: { env: Env; req: { header(n: string): string | undefined } }, albumId: string): Promise<boolean> {
+  const s = await checkMemberSession(c.env.DB, c.env.PUBLIC_BASE_URL, c.req.header("cookie"));
+  return !!s && !!(await c.env.DB.prepare("SELECT 1 FROM collaborators WHERE album_id = ? AND email = ?").bind(albumId, s.email).first());
+}
+
 // The client approves the album, which unlocks its deliverables link. Once approved it stays
 // approved (a repeat is a no-op); only the admin can reset it.
 publicShare.post("/:token/approve", async (c) => {
@@ -548,6 +557,7 @@ publicShare.post("/:token/approve", async (c) => {
   if (r.share.collaborator_id) return c.json({ error: "a collaborator's link can't approve" }, 403);
   const album = await shareAlbum(c.env, r.share);
   if (!album) return c.json({ error: "not found" }, 404);
+  if (await collaboratorHere(c, album.id)) return c.json({ error: ON_BEHALF }, 403);
   if (r.share.scope !== "album" && !album.single) return c.json({ error: "approve from a link to the whole album" }, 403);
   if (!r.share.allow_download) return c.json({ error: "there's nothing to approve on this link" }, 403);
   const body = await c.req.json<{ name?: string }>().catch(() => ({} as { name?: string }));
@@ -634,6 +644,7 @@ publicShare.post("/:token/tracks/:trackId/approve", async (c) => {
   if (!found) return c.json({ error: "not found" }, 404);
   if (found.album.approved_at) return c.json({ error: "the album is already approved" }, 409);
   if (r.share.collaborator_id) return c.json({ error: "a collaborator's link can't approve" }, 403);
+  if (await collaboratorHere(c, found.album.id)) return c.json({ error: ON_BEHALF }, 403);
   const body = await c.req.json<{ name?: string; version_id?: string }>().catch(() => ({} as { name?: string; version_id?: string }));
   const name = (body.name ?? "").trim();
   if (!name) return c.json({ error: "name is required" }, 400);
@@ -662,6 +673,7 @@ publicShare.delete("/:token/tracks/:trackId/approve", async (c) => {
   if (!found) return c.json({ error: "not found" }, 404);
   if (found.album.approved_at) return c.json({ error: "the album is already approved; ask your engineer to change it" }, 409);
   if (r.share.collaborator_id) return c.json({ error: "a collaborator's link can't approve" }, 403);
+  if (await collaboratorHere(c, found.album.id)) return c.json({ error: ON_BEHALF }, 403);
   await c.env.DB.prepare("UPDATE tracks SET approved_at = NULL, approved_by = NULL, approved_version_id = NULL, approved_share_id = NULL WHERE id = ?")
     .bind(found.track.id).run();
   return c.json({ approval: null });

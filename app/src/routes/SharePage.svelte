@@ -11,12 +11,25 @@
   import SavedOnDevice from "../components/SavedOnDevice.svelte";
   import CollaboratorPanel from "../components/CollaboratorPanel.svelte";
   import type { CollaboratorLink } from "$engine/engine.ts";
+  import { member as memberApi, MEMBER_EMAIL_KEY, onBehalfName } from "../lib/member-api.ts";
 
   // `member`: a signed-in collaborator's player (/projects/:albumId). The token behind it came from
   // their session, so it isn't remembered on this device or sent to another screen.
-  let { token, onnavigate, member }: { token: string; onnavigate: (to: string) => void;
-    member?: { albumId: string; canAddLinks: boolean; email: string } } = $props();
+  type Collab = { albumId: string; canAddLinks: boolean; email: string; name: string | null };
+  let { token, onnavigate, member }: { token: string; onnavigate: (to: string) => void; member?: Collab } = $props();
+  // A collaborator signed in on this device who opened the client's link: they get their panel and
+  // approve on the artist's behalf here too (the Worker refuses a plain client approval from them).
+  let signedInCollab = $state<Collab | null>(null);
+  const collab = $derived(member ?? signedInCollab);
+  const collabName = $derived(collab ? onBehalfName(collab, collab.email) : undefined);
   const shareLabel = $derived(member ? `Collaborator · ${member.email}` : player.manifest?.share.label ?? "Shared for review");
+  async function findCollab(albumId: string) {
+    if (member) return;
+    try { if (!localStorage.getItem(MEMBER_EMAIL_KEY)) return; } catch { return; }
+    const me = await memberApi.me().catch(() => null);
+    const a = me?.albums.find((x) => x.id === albumId);
+    if (me && a) signedInCollab = { albumId, canAddLinks: a.can_add_links, email: me.email, name: a.name };
+  }
 
   // A signed-in admin gets links back to the album's admin page and the album list; everyone else sees nothing.
   let isAdmin = $state(false);
@@ -46,6 +59,7 @@
       const m = await player.load(token, unlock);
       document.title = m.album ? `${m.album.title}${m.album.artist ? ` by ${m.album.artist}` : ""} · Playerr` : "Playerr";
       if (!member) rememberShare(`${location.origin}/s/${token}`, m.album?.title ?? "Shared audio");
+      if (m.album) void findCollab(m.album.id);
       status = "ready";
     } catch (e) {
       if ((e instanceof ApiError || e instanceof Error) && (e as { needsPassword?: boolean }).needsPassword) { status = "password"; error = unlock ? e.message : null; }
@@ -68,6 +82,7 @@
   });
 
   async function approve(name: string) {
+    if (collab) { await memberApi.approveAlbum(collab.albumId); await refreshApprovals(); return; }
     const state = await api.approve(token, name, unlock);
     if (player.manifest?.album) Object.assign(player.manifest.album, state);
     await refreshApprovals();
@@ -86,15 +101,16 @@
   }
   // Per-track approval (unlocks the track's own deliverables, if any): allowed until the album is approved.
   const approvals = $derived(Object.fromEntries((player.manifest?.tracks ?? []).map((t) => [t.id, t.approval ?? null])));
-  const trackApprovable = $derived(!!player.manifest?.can_approve_tracks);
+  // A collaborator may approve tracks for the artist until the album is approved (the manifest's flag is the client's).
+  const trackApprovable = $derived(collab ? !!player.manifest?.album && !player.manifest.album.approval : !!player.manifest?.can_approve_tracks);
   async function approveTrack(trackId: string, versionId: string, name: string) {
-    const { approval } = await api.approveTrack(token, trackId, versionId, name, unlock);
+    const { approval } = collab ? await memberApi.approveTrack(trackId, versionId) : await api.approveTrack(token, trackId, versionId, name, unlock);
     const t = player.manifest?.tracks.find((x) => x.id === trackId);
     if (t) t.approval = approval;
     await refreshApprovals(); // a single's album approval, or this track's deliverables
   }
   async function unapproveTrack(trackId: string) {
-    await api.unapproveTrack(token, trackId, unlock);
+    if (collab) await memberApi.unapproveTrack(trackId); else await api.unapproveTrack(token, trackId, unlock);
     const t = player.manifest?.tracks.find((x) => x.id === trackId);
     if (t) t.approval = null;
     await refreshApprovals();
@@ -145,7 +161,8 @@
       </div>
       <div class="right">
         {#if !isAdmin}<div class="eyebrow narrow">{shareLabel}</div>{/if}
-        {#if member}<nav class="adminnav"><a href="/projects" onclick={(e) => { e.preventDefault(); onnavigate("/projects"); }}>Your projects</a></nav>{/if}
+        {#if collab}<nav class="adminnav"><a href="/projects" onclick={(e) => { e.preventDefault(); onnavigate("/projects"); }}>Your projects</a></nav>
+        {:else if !isAdmin}<nav class="adminnav"><a href="/projects?return={encodeURIComponent(`/s/${token}`)}" title="For the people working on this project: sign in with the address you were added with">Collaborator? Sign in</a></nav>{/if}
         {#if isAdmin}
           <nav class="adminnav">
             <a href="/admin" onclick={(e) => { e.preventDefault(); onnavigate("/admin"); }}>Albums</a>
@@ -163,12 +180,12 @@
     {#if scanning}<QrScanner onscan={onScan} onclose={() => (scanning = false)} />{/if}
     <main>
       <div class="left">
-        {#if member?.canAddLinks && !player.offline && player.manifest}
-          <CollaboratorPanel albumId={member.albumId} links={player.manifest.my_links ?? []} approved={!!player.manifest.album?.approval || !!player.manifest.album?.single && !!player.manifest.tracks[0]?.approval}
+        {#if collab?.canAddLinks && !player.offline && player.manifest}
+          <CollaboratorPanel albumId={collab.albumId} links={player.manifest.my_links ?? []} approved={!!player.manifest.album?.approval || !!player.manifest.album?.single && !!player.manifest.tracks[0]?.approval}
             tracks={player.manifest.album?.single ? [] : player.manifest.tracks.map((t) => ({ id: t.id, title: t.title, approved: !!t.approval }))}
             onchanged={(l: CollaboratorLink[]) => { if (player.manifest) player.manifest.my_links = l; void refreshApprovals(); }} />
         {/if}
-        <TrackList {player} {unlock} shareUrl={shareBase(token)} onapprove={approve} {approvals}
+        <TrackList {player} {unlock} shareUrl={shareBase(token)} onapprove={approve} {approvals} onBehalf={collabName}
           onapprovetrack={trackApprovable ? approveTrack : undefined} onunapprovetrack={trackApprovable ? unapproveTrack : undefined}
           onnotifydeliverables={async (email, trackId) => { await api.notifyDeliverables(token, email, unlock, trackId); }} />
       </div>

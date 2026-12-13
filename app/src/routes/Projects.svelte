@@ -3,11 +3,13 @@
   // added to an album: the mix engineer, a producer, management). They sign in
   // with a one-time code to that address; an album opens in the same player
   // clients get, plus their deliverables links when they may add them.
-  import { member, MemberAuthError, type MemberAlbum } from "../lib/member-api.ts";
+  import { member, MEMBER_EMAIL_KEY, MemberAuthError, type MemberAlbum } from "../lib/member-api.ts";
   import { passkeyAuth } from "../lib/admin-api.ts";
   import SharePage from "./SharePage.svelte";
 
   let { albumId, onnavigate }: { albumId: string | null; onnavigate: (to: string) => void } = $props();
+  // "Collaborator? Sign in" on a client's link comes here with ?return=/s/<token>, and goes back once signed in.
+  const back = (() => { const r = new URLSearchParams(location.search).get("return") ?? ""; return /^\/s\/[A-Za-z0-9_-]{20,24}$/.test(r) ? r : null; })();
 
   let state = $state<"loading" | "signin" | "ready" | "error">("loading");
   let me = $state<{ email: string; albums: MemberAlbum[] } | null>(null);
@@ -16,7 +18,12 @@
   let tokenFor = $state<string | null>(null);
 
   async function load() {
-    try { me = await member.me(); state = "ready"; }
+    try {
+      me = await member.me();
+      try { localStorage.setItem(MEMBER_EMAIL_KEY, me.email); } catch { /* private mode */ }
+      if (back) { location.assign(back); return; }
+      state = "ready";
+    }
     catch (e) { if (e instanceof MemberAuthError) state = "signin"; else { state = "error"; error = (e as Error).message; } }
   }
   void load();
@@ -31,13 +38,13 @@
   const current = $derived(me?.albums.find((a) => a.id === albumId) ?? null);
 
   // ---- sign in: a one-time code by email ----
-  let email = $state((() => { try { return localStorage.getItem("playerr.member.email") ?? ""; } catch { return ""; } })());
+  let email = $state((() => { try { return localStorage.getItem(MEMBER_EMAIL_KEY) ?? ""; } catch { return ""; } })());
   let code = $state(""), step = $state<"email" | "code">("email"), busy = $state(false), msg = $state<string | null>(null);
   async function sendCode() {
     busy = true; error = null;
     try {
       msg = (await passkeyAuth.emailStart(email.trim())).message; step = "code";
-      try { localStorage.setItem("playerr.member.email", email.trim()); } catch { /* private mode */ }
+      try { localStorage.setItem(MEMBER_EMAIL_KEY, email.trim()); } catch { /* private mode */ }
     } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
   async function checkCode() {
@@ -48,7 +55,7 @@
       state = "loading"; await load();
     } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
-  async function signOut() { await passkeyAuth.signOut(); me = null; token = null; tokenFor = null; step = "email"; code = ""; state = "signin"; onnavigate("/projects"); }
+  async function signOut() { try { localStorage.removeItem(MEMBER_EMAIL_KEY); } catch { /* private mode */ } await passkeyAuth.signOut(); me = null; token = null; tokenFor = null; step = "email"; code = ""; state = "signin"; onnavigate("/projects"); }
 </script>
 
 {#if state === "loading"}
@@ -62,7 +69,7 @@
       <h1>Sign in</h1>
       {#if step === "email"}
         <form onsubmit={(e) => { e.preventDefault(); void sendCode(); }}>
-          <p class="muted">Use the email address you were added to the project with. We'll send you a one-time code.</p>
+          <p class="muted">Use the email address you were added to the project with. We'll send you a one-time code.{back ? " You'll go back to the album after signing in." : ""}</p>
           <input type="email" bind:value={email} placeholder="you@example.com" autocomplete="email" aria-label="Email" required />
           <button class="btn primary" type="submit" disabled={busy || !email.trim()}>{busy ? "Sending…" : "Email me a code"}</button>
         </form>
@@ -81,7 +88,7 @@
   {#if !current}
     <main class="center"><div class="card"><div class="eyebrow">Playerr</div><h1>Not one of your projects</h1><p class="muted">You aren't a collaborator on this album, or you were removed. <a href="/projects" onclick={(e) => { e.preventDefault(); onnavigate("/projects"); }}>Your projects</a></p></div></main>
   {:else if token}
-    {#key token}<SharePage {token} {onnavigate} member={{ albumId: current.id, canAddLinks: current.can_add_links, email: me?.email ?? "" }} />{/key}
+    {#key token}<SharePage {token} {onnavigate} member={{ albumId: current.id, canAddLinks: current.can_add_links, email: me?.email ?? "", name: current.name }} />{/key}
   {:else if error}
     <main class="center"><div class="card"><div class="eyebrow">Playerr</div><h1>Can't open this album</h1><p class="muted">{error}</p></div></main>
   {:else}

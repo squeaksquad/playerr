@@ -13,7 +13,7 @@
   // `onapprove` (share page): approving the album unlocks the deliverables link.
   // Per-track approval: `approvals` by track id; `onapprovetrack`/`onunapprovetrack` given when
   // this viewer may change them (the share page until the album is approved; the admin always).
-  let { player, unlock, shareUrl, deliverablesUrl, trackDeliverables, sharedLinks, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, albumApproval = null, onsetapproved }: {
+  let { player, unlock, shareUrl, deliverablesUrl, trackDeliverables, sharedLinks, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, onBehalf, albumApproval = null, onsetapproved }: {
     player: Player; unlock?: string; shareUrl?: string; deliverablesUrl?: string | null; trackDeliverables?: Record<string, string | null | undefined>;
     sharedLinks?: { album: SharedLink[]; tracks: Record<string, SharedLink[]> };
     onapprove?: (name: string) => Promise<void>;
@@ -24,6 +24,8 @@
     askName?: boolean;
     /** Share page: "email me when the deliverables are ready" (the album's, or with a track id that track's). */
     onnotifydeliverables?: (email: string, trackId?: string) => Promise<void>;
+    /** A signed-in collaborator: approvals are made on the artist's behalf, after a confirmation, credited to this name. */
+    onBehalf?: string;
     /** Admin player: the album's approval (it has no share manifest), and marking or resetting it. */
     albumApproval?: { approved_at: string; approved_by: string | null } | null;
     onsetapproved?: (approved: boolean) => void;
@@ -85,19 +87,21 @@
   const trackIds = $derived(player.slots.map((s) => s.ids.map((id) => player.tracks[id]?.meta?.trackId).find(Boolean) ?? null));
   const approvedCount = $derived(trackIds.filter((id) => id && approvals[id]).length);
   // A single the viewer can approve outright has one control: the strip's Approve.
-  const canTrackApprove = $derived(!player.offline && !!onapprovetrack && !(album?.single && album.can_approve));
+  const canTrackApprove = $derived(!player.offline && !!onapprovetrack && !(album?.single && canApprove));
   let trackBusy = $state<string | null>(null), trackError = $state<{ id: string; msg: string } | null>(null);
   // The approver's name: the one used for comments, asked for in the row the first time.
   let namingFor = $state<{ trackId: string; versionId: string } | null>(null), trackName = $state("");
   const storedName = () => { try { return localStorage.getItem("playerr.author")?.trim() ?? ""; } catch { return ""; } };
   async function approveTrack(trackId: string, versionId: string, name = storedName()) {
     if (!onapprovetrack) return;
+    // A collaborator confirms they're approving for the artist (the row below), then it goes through as onBehalf.
+    if (onBehalf && name !== onBehalf) { namingFor = { trackId, versionId }; return; }
     if (!name && askName) { trackName = ""; namingFor = { trackId, versionId }; return; }
     name ||= "you";
     trackBusy = trackId; trackError = null;
     try {
       await onapprovetrack(trackId, versionId, name);
-      if (askName) try { localStorage.setItem("playerr.author", name); } catch { /* private mode */ }
+      if (askName && !onBehalf) try { localStorage.setItem("playerr.author", name); } catch { /* private mode */ }
       namingFor = null;
     } catch (err) { trackError = { id: trackId, msg: (err as Error).message }; }
     finally { trackBusy = null; }
@@ -109,11 +113,11 @@
     finally { trackBusy = null; }
   }
   const album = $derived(player.manifest?.album ?? null);
-  const canApprove = $derived(!!onapprove && !player.offline && !!album?.can_approve);
+  const canApprove = $derived(!!onapprove && !player.offline && !!album && (!!album.can_approve || (!!onBehalf && !approval)));
   const approval = $derived(album?.approval ?? albumApproval ?? null);
   let approving = $state(false), approveName = $state(""), approveBusy = $state(false), approveError = $state<string | null>(null);
   function startApprove() {
-    try { approveName = localStorage.getItem("playerr.author") ?? ""; } catch { /* private mode */ }
+    try { approveName = onBehalf ?? localStorage.getItem("playerr.author") ?? ""; } catch { /* private mode */ }
     approveError = null; approving = true;
   }
   async function confirmApprove(e: SubmitEvent) {
@@ -122,7 +126,7 @@
     approveBusy = true; approveError = null;
     try {
       await onapprove(approveName.trim());
-      try { localStorage.setItem("playerr.author", approveName.trim()); } catch { /* private mode */ }
+      if (!onBehalf) try { localStorage.setItem("playerr.author", approveName.trim()); } catch { /* private mode */ }
       approving = false;
       // No deliverables yet: offer the email right away (unless they already asked).
       if (album?.deliverables_pending && !notifiedAs) notifyOpen = true;
@@ -204,12 +208,20 @@
   {/if}
   {#if approving}
     <form class="card approve" onsubmit={confirmApprove}>
+      {#if onBehalf}
+      <p><strong>Approve “{album?.title}” on behalf of the artist?</strong> Only do this if the artist has told you it's final. {trackIds.length > 1 ? "It approves every track not yet approved, at its newest version, and" : "It"} tells the engineer {album?.single ? "it's" : "the album is"} final{album?.deliverables_pending ? "" : ", which unlocks the deliverables"}. It shows as approved by <strong>{onBehalf}, for the artist</strong>.</p>
+      <div class="row">
+        <button class="btn primary" type="submit" disabled={approveBusy}>{approveBusy ? "Approving…" : "Approve for the artist"}</button>
+        <button class="btn" type="button" onclick={() => (approving = false)}>Cancel</button>
+      </div>
+      {:else}
       <p><strong>Approve “{album?.title}”?</strong> {trackIds.length > 1 ? `This approves every track${approvedCount < trackIds.length ? ` (the ${trackIds.length - approvedCount} not yet approved at their newest version)` : ""} and tells` : "This tells"} your engineer {album?.single ? "it's" : "the album is"} final{album?.deliverables_pending ? ". The deliverables aren't up yet; you can get an email when they are" : ", which unlocks the full deliverables"}. If anything needs to change after this, contact them directly.</p>
       <div class="row">
         <input bind:value={approveName} placeholder="Your name" aria-label="Your name" maxlength="80" required />
         <button class="btn primary" type="submit" disabled={approveBusy || !approveName.trim()}>{approveBusy ? "Approving…" : "Approve"}</button>
         <button class="btn" type="button" onclick={() => (approving = false)}>Cancel</button>
       </div>
+      {/if}
       {#if approveError}<p class="err">{approveError}</p>{/if}
     </form>
   {/if}
@@ -310,7 +322,14 @@
               </div>
             {/if}
           {/if}
-          {#if namingFor && namingFor.trackId === tid}
+          {#if namingFor && namingFor.trackId === tid && onBehalf}
+            {@const nv = versions.find((v) => v.meta?.versionId === namingFor?.versionId)?.meta}
+            <form class="namerow behalf" onsubmit={(e) => { e.preventDefault(); if (namingFor) void approveTrack(namingFor.trackId, namingFor.versionId, onBehalf); }} onclick={(e) => e.stopPropagation()}>
+              <span>Approve {nv ? versionName(nv) : "this version"} on behalf of the artist? It shows as approved by {onBehalf}, for the artist.</span>
+              <button class="btn small primary" type="submit" disabled={trackBusy === tid}>Approve for the artist</button>
+              <button class="btn small" type="button" onclick={() => (namingFor = null)}>Cancel</button>
+            </form>
+          {:else if namingFor && namingFor.trackId === tid}
             <form class="namerow" onsubmit={(e) => { e.preventDefault(); if (trackName.trim() && namingFor) void approveTrack(namingFor.trackId, namingFor.versionId, trackName.trim()); }} onclick={(e) => e.stopPropagation()}>
               <input bind:value={trackName} placeholder="Your name" aria-label="Your name" maxlength="80" required />
               <button class="btn small primary" type="submit" disabled={!trackName.trim() || trackBusy === tid}>Approve</button>

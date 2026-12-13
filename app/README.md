@@ -131,7 +131,14 @@ or a collaborator signs in on `/admin`, each is sent to their own side.
 `/projects` lists their albums. `/projects/<album id>` is the share player,
 fed by a token the session hands over (`/m/albums/:id/open`; never in the
 address bar, not remembered on the device, no "Send to another screen").
-They can't approve. With "can add links" they also get **Your deliverables**
+They see where approval stands and can approve the album or a track **on
+behalf of the artist**, after a confirmation ("Approve for the artist"); it
+shows as approved by "<name>, for the artist". Every share page has a small
+**Collaborator? Sign in** link (`/projects?return=/s/<token>`, back to the
+album once signed in). A collaborator signed in on the device who opens the
+client's link gets the same there: their panel, and approvals on the artist's
+behalf (the page checks `/m/me` only if this device has signed someone in as a
+collaborator). With "can add links" they also get **Your deliverables**
 (`CollaboratorPanel.svelte`) above the tracks: name, https link, whole album or
 one track, each marked "visible to the client" or "shows once approved". On
 every player, collaborators' links show as extra buttons under the status

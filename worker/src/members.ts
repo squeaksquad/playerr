@@ -2,15 +2,18 @@
 // a one-time code to the address an admin added them with (src/passkeys.ts),
 // which sets the playerr_member cookie (src/auth.ts). That session reaches
 // only these routes: the albums they're on, the token of the share behind
-// their player, and their own deliverables links. Every request re-reads the
-// collaborators row, so removing someone takes effect at once.
+// their player, approving on the artist's behalf, and their own deliverables
+// links. Every request re-reads the collaborators row, so removing someone
+// takes effect at once.
 
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { checkMemberSession } from "./auth.ts";
-import { collaboratorToken, LABEL_MAX, MAX_LINKS, validLinkUrl, type CollaboratorRow, type LinkRow } from "./collaborators.ts";
+import { collaboratorShareId, collaboratorToken, LABEL_MAX, MAX_LINKS, onBehalf, validLinkUrl, type CollaboratorRow, type LinkRow } from "./collaborators.ts";
+import { type AlbumRow, type TrackRow } from "./db.ts";
+import { approveAlbum } from "./shares.ts";
 import { now } from "./db.ts";
-import { notifyLinkChange, notifyLinkLive } from "./notify.ts";
+import { notifyApproval, notifyDeliverables, notifyLinkChange, notifyLinkLive, notifyTrackApproval } from "./notify.ts";
 
 export const members = new Hono<{ Bindings: Env; Variables: { member: string } }>();
 
@@ -34,9 +37,9 @@ const onAlbum = (c: { env: Env; get(k: "member"): string }, albumId: string) =>
 
 members.get("/me", async (c) => {
   const albums = (await c.env.DB.prepare(
-    `SELECT a.id, a.title, a.artist, a.approved_at, c.can_add_links FROM collaborators c JOIN albums a ON a.id = c.album_id
+    `SELECT a.id, a.title, a.artist, a.approved_at, c.can_add_links, c.name FROM collaborators c JOIN albums a ON a.id = c.album_id
       WHERE c.email = ? ORDER BY a.updated_at DESC`,
-  ).bind(c.get("member")).all<{ id: string; title: string; artist: string | null; approved_at: string | null; can_add_links: number }>()).results;
+  ).bind(c.get("member")).all<{ id: string; title: string; artist: string | null; approved_at: string | null; can_add_links: number; name: string | null }>()).results;
   return c.json({ email: c.get("member"), albums: albums.map((a) => ({ ...a, can_add_links: !!a.can_add_links })) });
 });
 
@@ -45,6 +48,62 @@ members.post("/albums/:id/open", async (c) => {
   const row = await onAlbum(c, c.req.param("id"));
   if (!row) return c.json({ error: "not found" }, 404);
   return c.json({ token: await collaboratorToken(c.env, row) });
+});
+
+// ---- approving on the artist's behalf ----
+// A collaborator may mark the album or a track approved for the artist, after a
+// confirmation in the page (the request must say on_behalf: true). It's credited
+// "<name>, for the artist" and otherwise works like the client's approval:
+// the same emails, the same unlocks, the same rules for taking a track back.
+
+members.post("/albums/:id/approve", async (c) => {
+  const who = await onAlbum(c, c.req.param("id"));
+  if (!who) return c.json({ error: "not found" }, 404);
+  const b = await c.req.json<{ on_behalf?: boolean }>().catch(() => ({} as { on_behalf?: boolean }));
+  if (b.on_behalf !== true) return c.json({ error: "confirm you're approving on behalf of the artist" }, 400);
+  if (await approveAlbum(c.env, who.album_id, now(), onBehalf(who), await collaboratorShareId(c.env, who)))
+    c.executionCtx.waitUntil(Promise.all([notifyApproval(c.env, who.album_id), notifyDeliverables(c.env, who.album_id)]));
+  const a = await c.env.DB.prepare("SELECT approved_at, approved_by FROM albums WHERE id = ?").bind(who.album_id).first<{ approved_at: string; approved_by: string }>();
+  return c.json({ approval: a });
+});
+
+async function trackFor(c: { env: Env; get(k: "member"): string }, trackId: string) {
+  const track = await c.env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(trackId).first<TrackRow>();
+  const who = track ? await onAlbum(c, track.album_id) : null;
+  const album = who ? await c.env.DB.prepare("SELECT * FROM albums WHERE id = ?").bind(track!.album_id).first<AlbumRow>() : null;
+  return track && who && album ? { track, who, album } : null;
+}
+const trackApproval = async (env: Env, id: string) => {
+  const t = (await env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(id).first<TrackRow>())!;
+  return t.approved_at ? { version_id: t.approved_version_id ?? null, approved_at: t.approved_at, approved_by: t.approved_by ?? null } : null;
+};
+
+members.post("/tracks/:id/approve", async (c) => {
+  const f = await trackFor(c, c.req.param("id"));
+  if (!f) return c.json({ error: "not found" }, 404);
+  if (f.album.approved_at) return c.json({ error: "the album is already approved" }, 409);
+  const b = await c.req.json<{ on_behalf?: boolean; version_id?: string }>().catch(() => ({} as { on_behalf?: boolean; version_id?: string }));
+  if (b.on_behalf !== true) return c.json({ error: "confirm you're approving on behalf of the artist" }, 400);
+  const v = await c.env.DB.prepare("SELECT id FROM versions WHERE id = ? AND track_id = ?").bind(b.version_id ?? "", f.track.id).first<{ id: string }>();
+  if (!v) return c.json({ error: "version_id must be a version of this track" }, 400);
+  const at = now(), by = onBehalf(f.who), shareId = await collaboratorShareId(c.env, f.who);
+  await c.env.DB.prepare("UPDATE tracks SET approved_at = ?, approved_by = ?, approved_version_id = ?, approved_share_id = ? WHERE id = ?")
+    .bind(at, by, v.id, shareId, f.track.id).run();
+  // As for the client: a single's track is the release; a track with its own deliverables tells who's waiting and the collaborators.
+  if (f.album.single && await approveAlbum(c.env, f.album.id, at, by, shareId))
+    c.executionCtx.waitUntil(Promise.all([notifyApproval(c.env, f.album.id), notifyDeliverables(c.env, f.album.id)]));
+  else if (f.track.deliverables_url || await c.env.DB.prepare("SELECT 1 FROM deliverable_links WHERE track_id = ? LIMIT 1").bind(f.track.id).first())
+    c.executionCtx.waitUntil(Promise.all([
+      f.track.deliverables_url ? notifyDeliverables(c.env, f.album.id) : null, f.track.approved_at ? null : notifyTrackApproval(c.env, f.track.id)]));
+  return c.json({ approval: await trackApproval(c.env, f.track.id) });
+});
+
+members.delete("/tracks/:id/approve", async (c) => {
+  const f = await trackFor(c, c.req.param("id"));
+  if (!f) return c.json({ error: "not found" }, 404);
+  if (f.album.approved_at) return c.json({ error: "the album is already approved; ask the engineer to change it" }, 409);
+  await c.env.DB.prepare("UPDATE tracks SET approved_at = NULL, approved_by = NULL, approved_version_id = NULL, approved_share_id = NULL WHERE id = ?").bind(f.track.id).run();
+  return c.json({ approval: null });
 });
 
 // ---- their own deliverables links ----

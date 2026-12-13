@@ -59,6 +59,15 @@ export async function collaboratorToken(env: Env, c: CollaboratorRow): Promise<s
   return token;
 }
 
+/** The id of the share behind the collaborator's player (made if needed): what their approvals record as approved_share_id. */
+export async function collaboratorShareId(env: Env, c: CollaboratorRow): Promise<string> {
+  await collaboratorToken(env, c);
+  return (await liveShare(env, c.id))!.id;
+}
+
+/** How a collaborator's approval is credited: "Jane (mix), for the artist". */
+export const onBehalf = (c: CollaboratorRow) => `${c.name || c.email}, for the artist`;
+
 const revokeShares = (env: Env, collaboratorId: string) =>
   env.DB.prepare("UPDATE shares SET revoked_at = ? WHERE collaborator_id = ? AND revoked_at IS NULL").bind(now(), collaboratorId).run();
 
