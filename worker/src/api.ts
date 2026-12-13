@@ -9,7 +9,7 @@ import { carryForward, insertComment, listComments, setResolved, validateComment
 import { dispatchJob, markJob, type JobRow } from "./ingest.ts";
 import { approveAlbum, approveRemainingTracks, streamObject } from "./shares.ts";
 import { defaultPrefs, emailReady, notifyDeliverables, sendTest, validTimezone, type NotificationPrefs } from "./notify.ts";
-import { adminCollaborators, collaboratorAdmin } from "./collaborators.ts";
+import { adminCollaborators, collaboratorAdmin, LABEL_MAX } from "./collaborators.ts";
 
 export const api = new Hono<{ Bindings: Env; Variables: AdminVars }>();
 // Dev only: the app runs on another localhost port. In production the app is
@@ -30,15 +30,18 @@ api.get("/whoami", (c) => c.json({ admin: c.get("admin"), via: c.get("via") }));
 
 api.get("/albums", async (c) => {
   // new_comments: client comments (through a share link, not carried over) since the admin last opened the album.
+  // track_count / tracks_approved: for "2 of 5 approved" on an album not yet approved.
   const { results } = await c.env.DB.prepare(
     `SELECT a.*, (SELECT COUNT(*) FROM comments c JOIN versions v ON v.id = c.version_id JOIN tracks t ON t.id = v.track_id
                    WHERE t.album_id = a.id AND c.share_id IS NOT NULL AND c.carried_from IS NULL
                      AND c.created_at > COALESCE(a.comments_seen_at, '')) AS new_comments,
+            (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id) AS track_count,
+            (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id AND t.approved_at IS NOT NULL) AS tracks_approved,
             (SELECT MAX(v.created_at) FROM versions v JOIN tracks t ON t.id = v.track_id WHERE t.album_id = a.id) AS last_upload,
             (SELECT MAX(c.created_at) FROM comments c JOIN versions v ON v.id = c.version_id JOIN tracks t ON t.id = v.track_id
                    WHERE t.album_id = a.id AND c.share_id IS NOT NULL AND c.carried_from IS NULL) AS last_comment
        FROM albums a ORDER BY a.created_at DESC`,
-  ).all<AlbumRow & { new_comments: number; last_upload: string | null; last_comment: string | null }>();
+  ).all<AlbumRow & { new_comments: number; track_count: number; tracks_approved: number; last_upload: string | null; last_comment: string | null }>();
   return c.json(results);
 });
 
@@ -139,7 +142,7 @@ function validDeliverablesUrl(s: string): boolean {
 }
 
 api.patch("/albums/:id", async (c) => {
-  const body = await c.req.json<{ title?: string; artist?: string | null; deliverables_url?: string | null; approved?: boolean; single?: boolean | null }>();
+  const body = await c.req.json<{ title?: string; artist?: string | null; deliverables_url?: string | null; deliverables_label?: string | null; approved?: boolean; single?: boolean | null }>();
   const sets: string[] = [], vals: unknown[] = [];
   if (body.title !== undefined) { if (!body.title.trim()) return c.json({ error: "title cannot be empty" }, 400); sets.push("title = ?"); vals.push(body.title.trim()); }
   if (body.artist !== undefined) { sets.push("artist = ?"); vals.push(body.artist?.trim() || null); }
@@ -147,6 +150,11 @@ api.patch("/albums/:id", async (c) => {
     const url = body.deliverables_url?.trim() || null;
     if (url !== null && !validDeliverablesUrl(url)) return c.json({ error: "deliverables link must be an https:// URL" }, 400);
     sets.push("deliverables_url = ?"); vals.push(url);
+  }
+  if (body.deliverables_label !== undefined) {
+    const label = body.deliverables_label?.trim() || null;
+    if (label && label.length > LABEL_MAX) return c.json({ error: `the name is at most ${LABEL_MAX} characters` }, 400);
+    sets.push("deliverables_label = ?"); vals.push(label);
   }
   // Admin override: mark approved (no link) or reset so the client approves again.
   if (body.approved === true) { sets.push("approved_at = COALESCE(approved_at, ?)", "approved_by = COALESCE(approved_by, 'you')"); vals.push(now()); }
@@ -270,15 +278,17 @@ api.post("/notifications/test", async (c) => {
 
 /** Rename a track. Versions, comments and shares follow the id, so nothing else moves. */
 api.patch("/tracks/:id", async (c) => {
-  const body = await c.req.json<{ title?: string; approved?: boolean; version_id?: string; deliverables_url?: string | null }>();
+  const body = await c.req.json<{ title?: string; approved?: boolean; version_id?: string; deliverables_url?: string | null; deliverables_label?: string | null }>();
   const track = await c.env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(c.req.param("id")).first<TrackRow>();
   if (!track) return c.json({ error: "not found" }, 404);
-  // The track's own deliverables link (shown on its card once the track is approved).
-  if (body.deliverables_url !== undefined) {
-    const url = body.deliverables_url?.trim() || null;
+  // The track's own deliverables link (shown on its card once the track is approved), and its button's name.
+  if (body.deliverables_url !== undefined || body.deliverables_label !== undefined) {
+    const label = body.deliverables_label === undefined ? track.deliverables_label ?? null : body.deliverables_label?.trim() || null;
+    if (label && label.length > LABEL_MAX) return c.json({ error: `the name is at most ${LABEL_MAX} characters` }, 400);
+    const url = body.deliverables_url === undefined ? track.deliverables_url ?? null : body.deliverables_url?.trim() || null;
     if (url !== null && !validDeliverablesUrl(url)) return c.json({ error: "deliverables link must be an https:// URL" }, 400);
-    await c.env.DB.prepare("UPDATE tracks SET deliverables_url = ? WHERE id = ?").bind(url, track.id).run();
-    if (url && track.approved_at) c.executionCtx.waitUntil(notifyDeliverables(c.env, track.album_id));
+    await c.env.DB.prepare("UPDATE tracks SET deliverables_url = ?, deliverables_label = ? WHERE id = ?").bind(url, label, track.id).run();
+    if (url && !track.deliverables_url && track.approved_at) c.executionCtx.waitUntil(notifyDeliverables(c.env, track.album_id));
     return c.json(await c.env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(track.id).first<TrackRow>());
   }
   // Admin override of a track's approval: mark (newest version, by "you") or clear.

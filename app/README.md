@@ -26,12 +26,13 @@ Open `http://localhost:5174/s/<token>` with a share token from the Worker
   downloads on show **Approve album** first (also before a deliverables link
   is set; the page then offers **Email me when the deliverables are ready**,
   one email with the link once they are). Approving asks for a name and
-  unlocks **Download deliverables** ("… on Dropbox" for a Dropbox link),
+  unlocks **Deliverables**, or the name given with the link ("Mastering
+  deliverables"; "… on Dropbox" for a Dropbox link),
   which opens the link in a new tab. Admin shows who approved, and can reset
   the approval or mark the album approved. For more than one set of
   deliverables (mixing deliverables beside the masters), "+ add another
-  labeled link" in the Deliverables section adds a named link for the album
-  or one track; each shows as its own button, under the same unlock rules as
+  labeled link" in the Deliverables section (or "+ add labeled link" in a
+  track's expanded row in Manage) adds a named link for the album or one track; each shows as its own button, under the same unlock rules as
   collaborators' links (below).
   Each track also has its own **Approve** toggle beside Download (any link,
   at the version shown; filled once approved, "Approve v3" when another
@@ -181,7 +182,8 @@ Player view previews them.
 The album list marks albums with client comments since the album was last
 opened in admin ("N new") and their approval state: approved albums get an
 accent-tinted card with a filled check, others an empty circle, plus
-"Awaiting approval" when a deliverables link is set. **Sort by** orders it
+"Awaiting approval" when a deliverables link is set, and "2 of 5 approved"
+once some of the tracks of an album not yet approved are. **Sort by** orders it
 by latest upload (default), latest client comment, last update, creation date
 or title/artist; the choice is kept in localStorage and each row shows the
 matching date. **Notifications** on

@@ -97,6 +97,8 @@ export interface ShareManifest {
   /** On a collaborator's link: their own deliverables links, whatever the approvals. */
   my_links?: CollaboratorLink[];
   album: { id: string; slug: string; title: string; artist: string | null; has_artwork: boolean; deliverables_url?: string | null;
+    /** The deliverables button's name; null: "Deliverables". */
+    deliverables_label?: string | null;
     approval?: { approved_at: string | null; approved_by: string | null } | null; can_approve?: boolean;
     /** Downloads allowed but no deliverables link yet: the page offers to email the client when there is one. */
     deliverables_pending?: boolean;
@@ -108,7 +110,7 @@ export interface ShareManifest {
   can_approve_tracks?: boolean;
   tracks: { id: string; position: number; title: string; versions: ShareVersion[]; approval?: TrackApproval | null;
     /** The track's own deliverables (not on a single), once the track is approved on a link that allows downloads. */
-    deliverables_url?: string | null;
+    deliverables_url?: string | null; deliverables_label?: string | null;
     /** Approved, no link of its own yet, album deliverables not open: the card offers "email me". */
     deliverables_pending?: boolean;
     /** Collaborators' deliverables links for this track, once it's approved. */

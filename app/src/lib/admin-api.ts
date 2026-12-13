@@ -6,12 +6,14 @@
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { API_BASE, type Comment } from "./api.ts";
 
-export interface Album { id: string; slug: string; title: string; artist: string | null; artwork_key: string | null; deliverables_url: string | null;
+export interface Album { id: string; slug: string; title: string; artist: string | null; artwork_key: string | null; deliverables_url: string | null; deliverables_label?: string | null;
   approved_at: string | null; approved_by: string | null; approved_share_id: string | null; single?: number; single_auto?: number; created_at: string; updated_at: string;
   /** JSON array of addresses emailed when the album is approved, or null. */
   collaborators?: string | null;
   /** Album list only: client comments since the admin last opened the album. */
   new_comments?: number;
+  /** Album list only: how many tracks it has, and how many of them are approved. */
+  track_count?: number; tracks_approved?: number;
   /** Album list only: newest version upload and newest client comment. */
   last_upload?: string | null; last_comment?: string | null }
 export interface Version {
@@ -22,7 +24,7 @@ export interface Version {
 export interface Track { id: string; album_id: string; position: number; title: string; created_at: string; versions: Version[];
   approved_at?: string | null; approved_by?: string | null; approved_version_id?: string | null; approved_share_id?: string | null;
   /** The track's own deliverables (a single from the album), shown on its card once approved. */
-  deliverables_url?: string | null }
+  deliverables_url?: string | null; deliverables_label?: string | null }
 /** Someone else on the project (migration 0025): emailed on approvals, can sign in to listen, and with
  *  can_add_links add their own deliverables links. */
 export interface Collaborator { id: string; album_id: string; email: string; name: string | null; can_add_links: number; created_at: string; signed_in: boolean }
@@ -196,7 +198,7 @@ export const admin = {
   removeArtwork: (id: string) => call<Album>(`/albums/${id}/artwork`, { method: "DELETE" }),
   /** The album's artwork for <img>; `v` changes with the image so a new one isn't served from cache. */
   artworkUrl: (a: Pick<Album, "id" | "artwork_key">) => a.artwork_key ? `${API_BASE}/api/albums/${a.id}/artwork?v=${a.artwork_key.slice(8, 20)}` : null,
-    updateAlbum: (id: string, body: { title?: string; artist?: string | null; deliverables_url?: string | null; approved?: boolean; single?: boolean | null }) => call<Album>(`/albums/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    updateAlbum: (id: string, body: { title?: string; artist?: string | null; deliverables_url?: string | null; deliverables_label?: string | null; approved?: boolean; single?: boolean | null }) => call<Album>(`/albums/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteAlbum: (id: string) => call<{ tracks_deleted: number; versions_deleted: number; files_deleted: number; links_revoked: number }>(`/albums/${id}`, { method: "DELETE" }),
   updateVersion: (id: string, body: { label?: string | null; rough?: boolean }) => call<{ id: string; label: string | null; rough: number }>(`/versions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   renameTrack: (id: string, title: string) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ title }) }),
@@ -210,7 +212,7 @@ export const admin = {
     call<CollaboratorsState>(`/albums/${albumId}/links`, { method: "POST", body: JSON.stringify(body) }),
   updateLink: (id: string, body: { label?: string; url?: string }) => call<CollaboratorsState>(`/collaborator-links/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   removeCollaboratorLink: (id: string) => call<CollaboratorsState>(`/collaborator-links/${id}`, { method: "DELETE" }),
-  setTrackDeliverables: (id: string, url: string | null) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ deliverables_url: url }) }),
+  setTrackDeliverables: (id: string, url: string | null, label?: string | null) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ deliverables_url: url, deliverables_label: label }) }),
   setTrackApproved: (id: string, approved: boolean, versionId?: string) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ approved, version_id: versionId }) }),
   reorder: (albumId: string, trackIds: string[]) => call<Track[]>(`/albums/${albumId}/order`, { method: "PUT", body: JSON.stringify({ track_ids: trackIds }) }),
   stackTrack: (id: string, onto: string) => call<{ track_id: string; versions: number }>(`/tracks/${id}/stack`, { method: "POST", body: JSON.stringify({ onto }) }),

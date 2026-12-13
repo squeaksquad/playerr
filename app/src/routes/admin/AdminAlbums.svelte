@@ -240,6 +240,7 @@
           </span>
           <span class="badges">
             {#if a.new_comments}<span class="pill new" title="Client comments since you last opened this album">{a.new_comments} new</span>{/if}
+            {#if !a.approved_at && (a.track_count ?? 0) > 1 && a.tracks_approved}<span class="pill tracks" title="{a.tracks_approved} of {a.track_count} tracks approved; the album isn't yet">{a.tracks_approved} of {a.track_count} approved</span>{/if}
             {#if !a.approved_at && a.deliverables_url}<span class="pill wait" title="Deliverables are set; waiting for the client to approve">Awaiting approval</span>{/if}
           </span>
         </button></li>

@@ -3,6 +3,8 @@
 export interface AlbumRow {
   id: string; slug: string; title: string; artist: string | null; artwork_key: string | null;
   deliverables_url: string | null;
+  /** Its button's name (migration 0027); null: "Deliverables". */
+  deliverables_label?: string | null;
   /** 1: a single; approving its track approves the album and resetting either resets both. */
   single?: number;
   /** 1 (default): `single` follows the track count (exactly one track); 0: the admin set it. */
@@ -15,7 +17,7 @@ export interface AlbumRow {
 export interface TrackRow { id: string; album_id: string; position: number; title: string; created_at: string;
   approved_at?: string | null; approved_by?: string | null; approved_version_id?: string | null; approved_share_id?: string | null;
   /** The track's own deliverables (a single from the album), shown once the track is approved (migration 0024). */
-  deliverables_url?: string | null }
+  deliverables_url?: string | null; deliverables_label?: string | null }
 export interface VersionRow {
   id: string; track_id: string; version_number: number; label: string | null; notes: string | null;
   /** 1: a rough, named "Rough" instead of a number; later versions are numbered without it. */

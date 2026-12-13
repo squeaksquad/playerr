@@ -198,6 +198,7 @@ function deliverablesState(share: ShareRow, album: AlbumRow) {
   const approved = !!album.approved_at;
   return {
     deliverables_url: downloads && approved ? album.deliverables_url : null,
+    deliverables_label: album.deliverables_label ?? null,
     approval: downloads && approved ? { approved_at: album.approved_at, approved_by: album.approved_by } : null,
     // Approving doesn't wait for the deliverables link: the client can approve first, and ask to be emailed.
     // A single's track link can approve it too: the track is the whole release.
@@ -214,6 +215,7 @@ export function trackDeliverablesState(share: ShareRow, album: AlbumRow, t: Trac
   const on = !!share.allow_download && !album.single && !!t.approved_at;
   return {
     deliverables_url: on && t.deliverables_url ? t.deliverables_url : null,
+    deliverables_label: t.deliverables_label ?? null,
     deliverables_pending: on && !t.deliverables_url && !album.approved_at,
   };
 }
@@ -265,7 +267,7 @@ export async function manifest(env: Env, share: ShareRow) {
     tracks: tracks.map((t) => ({
       id: t.id, position: t.position, title: t.title,
       approval: t.approved_at ? { version_id: t.approved_version_id ?? null, approved_at: t.approved_at, approved_by: t.approved_by ?? null } : null,
-      ...(album ? trackDeliverablesState(share, album, t) : { deliverables_url: null, deliverables_pending: false }),
+      ...(album ? trackDeliverablesState(share, album, t) : { deliverables_url: null, deliverables_label: null, deliverables_pending: false }),
       links: share.allow_download && t.approved_at && album && !album.single ? links.filter((l) => l.track_id === t.id).map(shown) : [],
       versions: versions.filter((v) => v.track_id === t.id).map((v) => ({ ...publicVersion(v), comments: counts.get(v.id) ?? { total: 0, open: 0 } })),
     })),

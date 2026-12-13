@@ -9,12 +9,14 @@
   // `unlock` is the password-share proof; a plain link can't send it as a header, so it goes in the query.
   // `shareUrl` (the share page passes it) enables the album zip.
   // `deliverablesUrl`: the admin player passes the album's own link (it has no share manifest),
-  // and `trackDeliverables` each track's own link, by track id, and `sharedLinks` the collaborators' links.
+  // and `trackDeliverables` each track's own link, by track id, and `sharedLinks` the collaborators' links;
+  // `deliverablesLabel` / `trackDeliverableLabels` the buttons' names (else the manifest's, else "Deliverables").
   // `onapprove` (share page): approving the album unlocks the deliverables link.
   // Per-track approval: `approvals` by track id; `onapprovetrack`/`onunapprovetrack` given when
   // this viewer may change them (the share page until the album is approved; the admin always).
-  let { player, unlock, shareUrl, deliverablesUrl, trackDeliverables, sharedLinks, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, onBehalf, albumApproval = null, onsetapproved }: {
+  let { player, unlock, shareUrl, deliverablesUrl, trackDeliverables, deliverablesLabel, trackDeliverableLabels, sharedLinks, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, onBehalf, albumApproval = null, onsetapproved }: {
     player: Player; unlock?: string; shareUrl?: string; deliverablesUrl?: string | null; trackDeliverables?: Record<string, string | null | undefined>;
+    deliverablesLabel?: string | null; trackDeliverableLabels?: Record<string, string | null | undefined>;
     sharedLinks?: { album: SharedLink[]; tracks: Record<string, SharedLink[]> };
     onapprove?: (name: string) => Promise<void>;
     approvals?: Record<string, TrackApproval | null | undefined>;
@@ -52,6 +54,7 @@
     if (!tid || player.offline) return null;
     return trackDeliverables ? trackDeliverables[tid] ?? null : manifestTrack(tid)?.deliverables_url ?? null;
   }
+  const trackDelivLabel = (tid: string) => (trackDeliverableLabels ? trackDeliverableLabels[tid] : manifestTrack(tid)?.deliverables_label) || "Deliverables";
   // On a share page the button goes through the Worker (logs the open, then redirects); the admin's preview links straight.
   const trackDelivHref = (tid: string, url: string) =>
     shareUrl && !trackDeliverables ? `${shareUrl}/deliverables?track=${encodeURIComponent(tid)}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ""}` : url;
@@ -196,7 +199,7 @@
         {/if}
         {#if onsetapproved}<button class="small-link" onclick={() => onsetapproved(!approval)}>{approval ? "reset" : "mark approved"}</button>{/if}
       </span>
-      {#if deliverables}<a class="btn small primary" href={deliverablesHref} target="_blank" rel="noopener noreferrer" title="Opens the full deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{deliverablesHost}</a>
+      {#if deliverables}<a class="btn small primary" href={deliverablesHref} target="_blank" rel="noopener noreferrer" title="Opens the full deliverables in a new tab"><Icon name="download" size={15} /> {(deliverablesUrl ? deliverablesLabel : player.manifest?.album?.deliverables_label) || "Deliverables"}{deliverablesHost}</a>
       {:else if canApprove && !approving}<button class="btn small primary" onclick={startApprove} title="Approve the whole album: tells your engineer it's final and unlocks the deliverables"><Icon name="check" size={15} /> {album?.single ? "Approve" : "Approve album"}</button>
       {:else if pending && !approving && !notifyOpen && !notifiedAs}<button class="btn small mailbtn" onclick={() => { notifyOpen = true; notifyError = null; }}><Icon name="mail" size={15} /> Email me</button>
       {/if}
@@ -301,7 +304,7 @@
             {@const tLinks = trackLinks(tid)}
             {#if tUrl || tLinks.length}
               <div class="tdeliv">
-                {#if tUrl}<a class="btn small primary" href={trackDelivHref(tid, tUrl)} target="_blank" rel="noopener noreferrer" title="Opens this track's deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{hostOf(tUrl)}</a>{/if}
+                {#if tUrl}<a class="btn small primary" href={trackDelivHref(tid, tUrl)} target="_blank" rel="noopener noreferrer" title="Opens this track's deliverables in a new tab"><Icon name="download" size={15} /> {trackDelivLabel(tid)}{hostOf(tUrl)}</a>{/if}
                 {#each tLinks as l (l.id)}<a class="btn small" href={linkHref(l)} target="_blank" rel="noopener noreferrer" title={linkTitle(l)}><Icon name="download" size={15} /> {l.label}{#if l.by}<span class="by"> · {l.by}</span>{/if}</a>{/each}
               </div>
             {/if}

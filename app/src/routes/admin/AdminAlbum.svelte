@@ -127,13 +127,14 @@
   }
   // ---- deliverables link (Dropbox etc.) ----
   let deliverablesDraft = $state<string | null>(null);   // null = not editing
-  async function saveDeliverables(url: string | null) {
+  let deliverablesLabelDraft = $state("");                 // the button's name; empty = "Deliverables"
+  async function saveDeliverables(url: string | null, label: string | null = null) {
     if (!album) return;
     try {
-      const a = await admin.updateAlbum(album.id, { deliverables_url: url });
+      const a = await admin.updateAlbum(album.id, { deliverables_url: url, deliverables_label: url ? label : null });
       album = { ...album, ...a }; deliverablesDraft = null;
       if (url && album.deliverables_requests?.some((r) => !r.notified_at)) setTimeout(() => void refresh(), 2500);
-      flash(url ? "Deliverables link saved. Links that allow downloads now show “Download deliverables”." : "Deliverables link removed.");
+      flash(url ? `Deliverables link saved. Links that allow downloads show “${label || "Deliverables"}” once the album is approved.` : "Deliverables link removed.");
     } catch (e) { error = (e as Error).message; }
   }
   // ---- collaborators: emailed on approvals, sign in at /projects to listen, optionally add deliverables links ----
@@ -162,7 +163,8 @@
     tracks: Object.fromEntries((album?.tracks ?? []).map((t) => [t.id, collabLinks.filter((l) => l.track_id === t.id).map((l) => ({ id: l.id, label: l.label, url: l.url, by: l.by }))])),
   });
   // Labeled links of the engineer's own ("Mixing deliverables" beside the mastering link), album or one track.
-  let linkDraft = $state<{ id: string | null; label: string; url: string; track_id: string } | null>(null);   // id null = adding
+  // `inTrack`: the form opened from a track's expanded row (it shows there, not in the Deliverables section).
+  let linkDraft = $state<{ id: string | null; label: string; url: string; track_id: string; inTrack?: boolean } | null>(null);   // id null = adding
   async function saveLink() {
     if (!album || !linkDraft) return;
     const d = linkDraft, label = d.label.trim(), url = d.url.trim();
@@ -170,12 +172,12 @@
       d.id ? `“${label}” saved.` : `“${label}” added. It shows on links that allow downloads once ${d.track_id ? "that track" : "the album"} is approved.`)) linkDraft = null;
   }
   // A track's own deliverables (a single released from the album).
-  let trackDelivFor = $state<string | null>(null), trackDelivDraft = $state("");
-  async function saveTrackDeliverables(t: Track, url: string | null) {
+  let trackDelivFor = $state<string | null>(null), trackDelivDraft = $state(""), trackDelivLabelDraft = $state("");
+  async function saveTrackDeliverables(t: Track, url: string | null, label: string | null = null) {
     try {
-      const fresh = await admin.setTrackDeliverables(t.id, url);
+      const fresh = await admin.setTrackDeliverables(t.id, url, url ? label : null);
       const mine = album?.tracks.find((x) => x.id === t.id);
-      if (mine) mine.deliverables_url = fresh.deliverables_url ?? null;
+      if (mine) { mine.deliverables_url = fresh.deliverables_url ?? null; mine.deliverables_label = fresh.deliverables_label ?? null; }
       trackDelivFor = null;
       if (url && t.approved_at && album?.deliverables_requests?.some((r) => r.track_id === t.id && !r.notified_at)) setTimeout(() => void refresh(), 2500);
       flash(url ? `Deliverables link saved for “${t.title}”. Its card shows it once the track is approved.` : `Deliverables link removed from “${t.title}”.`);
@@ -600,7 +602,8 @@
     {#if view === "player"}
       <div class="playerview">
         <div>
-          {#if album.tracks.some((t) => t.versions.length)}<TrackList {player} deliverablesUrl={album.deliverables_url} approvals={trackApprovals} askName={false}
+          {#if album.tracks.some((t) => t.versions.length)}<TrackList {player} deliverablesUrl={album.deliverables_url} deliverablesLabel={album.deliverables_label}
+            trackDeliverableLabels={Object.fromEntries(album.tracks.map((t) => [t.id, t.deliverables_label ?? null]))} approvals={trackApprovals} askName={false}
             trackDeliverables={album.single ? {} : Object.fromEntries(album.tracks.map((t) => [t.id, t.deliverables_url ?? null]))} sharedLinks={previewLinks}
             albumApproval={album.approved_at ? { approved_at: album.approved_at, approved_by: album.approved_by } : null} onsetapproved={(a) => void setApproved(a)}
             onapprovetrack={(tid, vid) => setTrackApproved(tid, true, vid)} onunapprovetrack={(tid) => setTrackApproved(tid, false)} />
@@ -653,7 +656,7 @@
                 {:else}
                   <button class="title" onclick={() => { trackTitle = t.title; editingTrack = t.id; }} title="Rename">{t.title}</button>
                   {#if t.approved_at}{@const av = t.versions.find((v) => v.id === t.approved_version_id)}<span class="tag ok trackok" title="Approved{t.approved_by && t.approved_by !== 'you' ? ` by ${t.approved_by}` : ' by you'}, {when(t.approved_at)}"><Icon name="check" size={11} /> {av && t.versions.length > 1 ? `${tagOf(t, av)} ` : ""}approved</span>{/if}
-                  {#if t.deliverables_url && !album.single}<span class="tag trackok" title="Own deliverables link: {t.deliverables_url}"><Icon name="download" size={11} /> deliverables</span>{/if}
+                  {#if (t.deliverables_url || collabLinks.some((l) => l.track_id === t.id)) && !album.single}<span class="tag trackok" title="Own deliverables: {[t.deliverables_url, ...collabLinks.filter((l) => l.track_id === t.id).map((l) => l.label)].filter(Boolean).join(", ")}"><Icon name="download" size={11} /> deliverables</span>{/if}
                 {/if}
               </td>
               {#if newest}
@@ -737,18 +740,39 @@
                       {/if}
                       {#if !album.single}
                         {#if trackDelivFor === t.id}
-                          <form class="deliv trackdeliv" onsubmit={(e) => { e.preventDefault(); void saveTrackDeliverables(t, trackDelivDraft.trim() || null); }}>
+                          <form class="deliv trackdeliv" onsubmit={(e) => { e.preventDefault(); void saveTrackDeliverables(t, trackDelivDraft.trim() || null, trackDelivLabelDraft.trim() || null); }}>
+                            <input class="linklabel" bind:value={trackDelivLabelDraft} placeholder="Name (optional), like “Mastering deliverables”" aria-label="Button name for {t.title}" maxlength="60" />
                             <input type="url" bind:value={trackDelivDraft} placeholder="https://www.dropbox.com/… (this track's deliverables)" aria-label="Deliverables link for {t.title}" required />
                             <button class="btn primary small" type="submit">Save</button>
                             <button class="btn small" type="button" onclick={() => (trackDelivFor = null)}>Cancel</button>
                           </form>
                         {:else if t.deliverables_url}
-                          <span class="trackdeliv">Deliverables: <a class="dlink" href={t.deliverables_url} target="_blank" rel="noopener noreferrer">{t.deliverables_url}</a>
-                            <button class="small-link" onclick={() => { trackDelivDraft = t.deliverables_url ?? ""; trackDelivFor = t.id; }}>change</button>
+                          <span class="trackdeliv"><strong>{t.deliverables_label || "Deliverables"}</strong> <a class="dlink" href={t.deliverables_url} target="_blank" rel="noopener noreferrer">{t.deliverables_url}</a>
+                            <button class="small-link" title="Rename or repoint this link" onclick={() => { trackDelivDraft = t.deliverables_url ?? ""; trackDelivLabelDraft = t.deliverables_label ?? ""; trackDelivFor = t.id; }}>change</button>
                             <button class="small-link danger" onclick={() => saveTrackDeliverables(t, null)}>remove</button></span>
                         {:else}
-                          <button class="small-link" title="For a single released from the album: shown on this track's card once the client approves the track" onclick={() => { trackDelivDraft = ""; trackDelivFor = t.id; }}>add deliverables link</button>
+                          <button class="small-link" title="For a single released from the album: shown on this track's card once the client approves the track" onclick={() => { trackDelivDraft = ""; trackDelivLabelDraft = ""; trackDelivFor = t.id; }}>add deliverables link</button>
                         {/if}
+                        <!-- More labeled links for this track (mixing deliverables beside the masters), each its own button on the track's card. -->
+                        <div class="tracklinks">
+                          {#each collabLinks.filter((l) => l.track_id === t.id) as l (l.id)}
+                            <span class="trackdeliv"><strong>{l.label}</strong>{#if l.by}<span class="muted">from {l.by}</span>{/if}
+                              <a class="dlink" href={l.url} target="_blank" rel="noopener noreferrer">{l.url}</a>
+                              <button class="small-link" onclick={() => (linkDraft = { id: l.id, label: l.label, url: l.url, track_id: t.id, inTrack: true })}>change</button>
+                              <button class="small-link danger" onclick={() => collabCall(admin.removeCollaboratorLink(l.id), `“${l.label}” removed.`)}>remove</button></span>
+                          {/each}
+                          {#if linkDraft?.inTrack && linkDraft.track_id === t.id}
+                            <form class="deliv trackdeliv" onsubmit={(e) => { e.preventDefault(); void saveLink(); }}>
+                              <input class="linklabel" bind:value={linkDraft.label} placeholder="Name, like “Mixing deliverables”" aria-label="Link name for {t.title}" maxlength="60" required />
+                              <input type="url" bind:value={linkDraft.url} placeholder="https://www.dropbox.com/…" aria-label="Link for {t.title}" required />
+                              <button class="btn primary small" type="submit">Save</button>
+                              <button class="btn small" type="button" onclick={() => (linkDraft = null)}>Cancel</button>
+                            </form>
+                          {:else}
+                            <button class="small-link" title="Another set of deliverables for this track, with its own name (mixing deliverables beside the masters): its own button on the track's card once the track is approved"
+                              onclick={() => (linkDraft = { id: null, label: "", url: "", track_id: t.id, inTrack: true })}>+ add labeled link</button>
+                          {/if}
+                        </div>
                       {/if}
                       <span class="spacer"></span>
                       <button class="small-link danger" onclick={() => askDelete(t.id)}>delete track</button>
@@ -768,20 +792,22 @@
     <section>
       <div class="sect"><span class="eyebrow">Deliverables</span><span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>A link to the full deliverables, such as a Dropbox folder. Once the client approves the album from a link that allows downloads, that link shows a “Download deliverables” button. Clients can approve before it's added and ask to be emailed when it is. For more than one set (mixing deliverables beside the masters), add labeled links: each shows as its own button under the same rule.{album.single ? "" : " A track can have its own link too (a single from the album): expand its row under Tracks. It shows on that track once the track is approved."}</span></div>
       {#if deliverablesDraft !== null}
-        <form class="card deliv" onsubmit={(e) => { e.preventDefault(); void saveDeliverables(deliverablesDraft!.trim() || null); }}>
+        <form class="card deliv" onsubmit={(e) => { e.preventDefault(); void saveDeliverables(deliverablesDraft!.trim() || null, deliverablesLabelDraft.trim() || null); }}>
+          <input class="linklabel" bind:value={deliverablesLabelDraft} placeholder="Name (optional), like “Mastering deliverables”" aria-label="Button name" maxlength="60" />
           <input id="album-deliverables" type="url" bind:value={deliverablesDraft} placeholder="https://www.dropbox.com/…" required />
           <button class="btn primary small" type="submit">Save</button>
           <button class="btn small" type="button" onclick={() => (deliverablesDraft = null)}>Cancel</button>
         </form>
       {:else if album.deliverables_url}
         <div class="card deliv">
+          <strong>{album.deliverables_label || "Deliverables"}</strong>
           <a class="dlink" href={album.deliverables_url} target="_blank" rel="noopener noreferrer">{album.deliverables_url}</a>
-          <button class="btn small" onclick={() => (deliverablesDraft = album!.deliverables_url)}>Change</button>
+          <button class="btn small" onclick={() => { deliverablesLabelDraft = album!.deliverables_label ?? ""; deliverablesDraft = album!.deliverables_url; }}>Change</button>
           <button class="small-link danger" onclick={() => saveDeliverables(null)}>remove</button>
         </div>
         {@render approvalStatus()}
       {:else}
-        <button class="btn small" onclick={() => (deliverablesDraft = "")}>Add deliverables link</button>
+        <button class="btn small" onclick={() => { deliverablesLabelDraft = ""; deliverablesDraft = ""; }}>Add deliverables link</button>
         {@render approvalStatus()}
       {/if}
       {#if collabLinks.length}
@@ -794,7 +820,7 @@
           {/each}
         </ul>
       {/if}
-      {#if linkDraft}
+      {#if linkDraft && !linkDraft.inTrack}
         <form class="card deliv linkform" onsubmit={(e) => { e.preventDefault(); void saveLink(); }}>
           <input class="linklabel" bind:value={linkDraft.label} placeholder="Name, like “Mixing deliverables”" aria-label="Link name" maxlength="60" required />
           <input type="url" bind:value={linkDraft.url} placeholder="https://www.dropbox.com/…" aria-label="Link" required />
@@ -998,6 +1024,9 @@
   .trackok { margin-left: 6px; vertical-align: middle; }
   .trackdeliv { display: inline-flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
   form.trackdeliv { flex: 1 1 100%; padding: 0; }
+  .tracklinks { flex: 1 1 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+  .tracklinks form.trackdeliv { align-self: stretch; }
+  .tracklinks .linklabel { flex: 1 1 180px; }
   .trackdeliv .dlink { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
   .requests { margin: 8px 0 0; }
   .collabs { list-style: none; margin: 0 0 8px; padding: 6px 16px; }
@@ -1018,6 +1047,7 @@
   .singlebox input { accent-color: var(--accent); margin: 0; }
   .singlebox .faint { color: var(--faint); font-size: 12px; }
   .approvalrow { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; font-size: 13px; }
+  .deliv .linklabel { flex: 1 1 180px; min-width: 0; }
   .deliv .dlink { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .edit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sect { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
