@@ -175,6 +175,8 @@
     <span class="eyebrow">Tracks</span>
     {#if (canDownload && formats.length > 1 && !player.offline) || allUrl}<span class="downloads">
       {#if canDownload && formats.length > 1 && !player.offline}
+        <!-- Says what the switch is for: it changes the files the download buttons give, not playback (always lossless). -->
+        <span class="fmtlabel" aria-hidden="true">Download as</span>
         <span class="fmt" role="radiogroup" aria-label="Download format" title="File format for downloads">
           {#each formats as f}<button role="radio" aria-checked={format === f} class:on={format === f} onclick={() => pick(f)}>{f === "wav" ? "WAV" : "FLAC"}</button>{/each}
         </span>
@@ -372,12 +374,13 @@
   .status .stext { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
   .status.done .stext :global(svg) { color: var(--accent); }
   .status .soft { color: var(--muted); }
+  .fmtlabel { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
   .fmt { display: inline-flex; gap: 2px; padding: 3px; background: var(--panel-2); border-radius: var(--radius-sm); align-self: center; }
   .fmt button { padding: 3px 9px; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--muted); }
   .fmt button:hover { color: var(--ink); }
   .fmt button.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
-  .downloads { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
-  .heading { margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+  .downloads { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+  .heading { margin: 0 0 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 32px; }
   ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
   li { min-width: 0; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; padding: 12px 14px 12px 10px; border-radius: var(--radius); border: 1px solid transparent; transition: background .12s; cursor: pointer; }
   li:hover { background: var(--panel); }

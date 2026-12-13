@@ -17,8 +17,8 @@ Open `http://localhost:5174/s/<token>` with a share token from the Worker
 
 - One typeface, Geist, with tabular figures for numbers instead of a mono
   face, so zeros are plain.
-- One **Download** button per track, as WAV or FLAC (a WAV / FLAC switch
-  beside the heading when the link offers both; the choice sticks on the
+- One **Download** button per track, as WAV or FLAC (a "Download as" WAV / FLAC
+  switch beside the heading when the link offers both; the choice sticks on the
   device). The WAV is rebuilt from the FLAC: the bounce's samples, without any
   extra chunks it had.
   If the album has a deliverables link (the Deliverables section of the
