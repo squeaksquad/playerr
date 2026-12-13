@@ -39,9 +39,12 @@
     requestAnimationFrame(() => (shown = true));
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    // The sheet lives in the player bar's layer, under the page's status-bar strip (app.css,
+    // body::before), which would cut off its top. Drop the strip while it's open.
+    document.documentElement.classList.add("sheet-open");
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     window.addEventListener("keydown", key);
-    return () => { document.body.style.overflow = prev; window.removeEventListener("keydown", key); };
+    return () => { document.body.style.overflow = prev; document.documentElement.classList.remove("sheet-open"); window.removeEventListener("keydown", key); };
   });
 
   function close() {
@@ -128,7 +131,8 @@
   .sheet {
     position: fixed; inset: 0; z-index: 91; overflow: hidden; background: var(--bg); color: var(--ink);
     display: flex; flex-direction: column; align-items: center; gap: 18px;
-    padding: calc(8px + var(--top-cover, env(safe-area-inset-top, 0px))) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px));
+    /* Up to the status bar: nothing scrolls under it here, so the home-screen blur allowance (--top-cover) isn't needed. */
+    padding: calc(2px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px));
     transition: transform .28s cubic-bezier(.2, .8, .2, 1); touch-action: none; user-select: none; -webkit-user-select: none;
   }
   .sheet.dragging { transition: none; }
@@ -146,6 +150,9 @@
   .icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); }
   /* The art fills whatever height the rows below leave (more rows when there's a version switch), never past it. */
   .artwrap { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
+  /* Portrait: the art may reach 12px past the controls' side margins on each side; it was as wide as the
+     controls, so taller room alone barely grew it. */
+  @media (orientation: portrait) { .sheet > .artwrap { width: min(calc(100% + 24px), 520px); margin-inline: -12px; } }
   .art { width: min(100cqw, 100cqh, 520px); aspect-ratio: 1; object-fit: cover; border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, .5); transition: transform .3s; }
   .art.placeholder { display: grid; place-items: center; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
   .info { text-align: left; }

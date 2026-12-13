@@ -33,6 +33,7 @@ html, body, #app { height: 100%; }
 @media (display-mode: standalone) { :root { --top-cover: calc(env(safe-area-inset-top, 0px) + 28px); } }
 #app { padding-top: var(--top-cover); }
 body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--top-cover); background: var(--bg); z-index: 50; pointer-events: none; }
+html.sheet-open body::before { display: none; } /* the full-screen player (NowPlaying) covers the page */
 /* Landscape phones: keep content clear of the notch / Dynamic Island. */
 body { margin: 0; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); box-sizing: border-box; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
