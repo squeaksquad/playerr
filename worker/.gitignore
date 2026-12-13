@@ -1,0 +1,7 @@
+node_modules
+.wrangler
+.dev.vars
+worker-configuration.d.ts
+.secrets.local
+# Your deployment's config; wrangler.example.jsonc is the template
+wrangler.jsonc

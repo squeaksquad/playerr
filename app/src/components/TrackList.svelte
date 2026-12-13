@@ -1,0 +1,362 @@
+<script lang="ts">
+  import type { Player } from "../lib/player.svelte.ts";
+  import type { TrackApproval } from "$engine/engine.ts";
+  import { samplesToClock, db, kHz, versionName } from "../lib/format.ts";
+  import Icon from "./Icon.svelte";
+  import VersionSwitch from "./VersionSwitch.svelte";
+  import Waveform from "./Waveform.svelte";
+
+  // `unlock` is the password-share proof; a plain link can't send it as a header, so it goes in the query.
+  // `shareUrl` (the share page passes it) enables the album zip.
+  // `deliverablesUrl`: the admin player passes the album's own link (it has no share manifest).
+  // `onapprove` (share page): approving the album unlocks the deliverables link.
+  // Per-track approval: `approvals` by track id; `onapprovetrack`/`onunapprovetrack` given when
+  // this viewer may change them (the share page until the album is approved; the admin always).
+  let { player, unlock, shareUrl, deliverablesUrl, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, albumApproval = null, onsetapproved }: {
+    player: Player; unlock?: string; shareUrl?: string; deliverablesUrl?: string | null; onapprove?: (name: string) => Promise<void>;
+    approvals?: Record<string, TrackApproval | null | undefined>;
+    onapprovetrack?: (trackId: string, versionId: string, name: string) => Promise<void>;
+    onunapprovetrack?: (trackId: string) => Promise<void>;
+    /** The admin approves as "you" without being asked for a name. */
+    askName?: boolean;
+    /** Share page: "email me when the deliverables are ready" (no deliverables link yet). */
+    onnotifydeliverables?: (email: string) => Promise<void>;
+    /** Admin player: the album's approval (it has no share manifest), and marking or resetting it. */
+    albumApproval?: { approved_at: string; approved_by: string | null } | null;
+    onsetapproved?: (approved: boolean) => void;
+  } = $props();
+  const pending = $derived(!!onnotifydeliverables && !player.offline && !!album?.deliverables_pending);
+  const notifyKey = $derived(album ? `playerr.deliverables.${album.id}` : "");
+  let notifyEmail = $state(""), notifyOpen = $state(false), notifyBusy = $state(false), notifyError = $state<string | null>(null);
+  let notifiedAs = $state<string | null>(null);
+  $effect(() => { if (notifyKey) try { notifiedAs = localStorage.getItem(notifyKey); } catch { /* private mode */ } });
+  async function submitNotify(e: SubmitEvent) {
+    e.preventDefault();
+    if (!onnotifydeliverables || !notifyEmail.trim()) return;
+    notifyBusy = true; notifyError = null;
+    try {
+      await onnotifydeliverables(notifyEmail.trim());
+      notifiedAs = notifyEmail.trim(); notifyOpen = false;
+      try { localStorage.setItem(notifyKey, notifiedAs); } catch { /* private mode */ }
+    } catch (err) { notifyError = (err as Error).message; }
+    finally { notifyBusy = false; }
+  }
+  const trackIds = $derived(player.slots.map((s) => s.ids.map((id) => player.tracks[id]?.meta?.trackId).find(Boolean) ?? null));
+  const approvedCount = $derived(trackIds.filter((id) => id && approvals[id]).length);
+  // A single the viewer can approve outright has one control: the strip's Approve.
+  const canTrackApprove = $derived(!player.offline && !!onapprovetrack && !(album?.single && album.can_approve));
+  let trackBusy = $state<string | null>(null), trackError = $state<{ id: string; msg: string } | null>(null);
+  // The approver's name: the one used for comments, asked for in the row the first time.
+  let namingFor = $state<{ trackId: string; versionId: string } | null>(null), trackName = $state("");
+  const storedName = () => { try { return localStorage.getItem("playerr.author")?.trim() ?? ""; } catch { return ""; } };
+  async function approveTrack(trackId: string, versionId: string, name = storedName()) {
+    if (!onapprovetrack) return;
+    if (!name && askName) { trackName = ""; namingFor = { trackId, versionId }; return; }
+    name ||= "you";
+    trackBusy = trackId; trackError = null;
+    try {
+      await onapprovetrack(trackId, versionId, name);
+      if (askName) try { localStorage.setItem("playerr.author", name); } catch { /* private mode */ }
+      namingFor = null;
+    } catch (err) { trackError = { id: trackId, msg: (err as Error).message }; }
+    finally { trackBusy = null; }
+  }
+  async function unapproveTrack(trackId: string) {
+    if (!onunapprovetrack) return;
+    trackBusy = trackId; trackError = null;
+    try { await onunapprovetrack(trackId); } catch (err) { trackError = { id: trackId, msg: (err as Error).message }; }
+    finally { trackBusy = null; }
+  }
+  const album = $derived(player.manifest?.album ?? null);
+  const canApprove = $derived(!!onapprove && !player.offline && !!album?.can_approve);
+  const approval = $derived(album?.approval ?? albumApproval ?? null);
+  let approving = $state(false), approveName = $state(""), approveBusy = $state(false), approveError = $state<string | null>(null);
+  function startApprove() {
+    try { approveName = localStorage.getItem("playerr.author") ?? ""; } catch { /* private mode */ }
+    approveError = null; approving = true;
+  }
+  async function confirmApprove(e: SubmitEvent) {
+    e.preventDefault();
+    if (!onapprove || !approveName.trim()) return;
+    approveBusy = true; approveError = null;
+    try {
+      await onapprove(approveName.trim());
+      try { localStorage.setItem("playerr.author", approveName.trim()); } catch { /* private mode */ }
+      approving = false;
+      // No deliverables yet: offer the email right away (unless they already asked).
+      if (album?.deliverables_pending && !notifiedAs) notifyOpen = true;
+    } catch (err) { approveError = (err as Error).message; }
+    finally { approveBusy = false; }
+  }
+  const canDownload = $derived(!!player.manifest?.share.allow_download);
+  // Downloads come as WAV (rebuilt from the FLAC, same samples as the bounce) or FLAC;
+  // a link may offer one or both ("original" is the old name for WAV). The choice sticks on this device.
+  const FORMAT_KEY = "playerr.download.format";
+  const formats = $derived.by((): ("wav" | "flac")[] => {
+    const f = player.manifest?.share.download_format;
+    return f === "both" ? ["wav", "flac"] : f === "flac" ? ["flac"] : ["wav"];
+  });
+  let chosen = $state<"wav" | "flac">((() => { try { return localStorage.getItem(FORMAT_KEY) === "flac" ? "flac" : "wav"; } catch { return "wav"; } })());
+  const format = $derived(formats.includes(chosen) ? chosen : formats[0]!);
+  function pick(f: "wav" | "flac") { chosen = f; try { localStorage.setItem(FORMAT_KEY, f); } catch { /* private mode */ } }
+  const formatName = $derived(format === "wav" ? "WAV" : "FLAC");
+  // A click on another track's waveform: jump there, then seek once it is the
+  // track in the player (the jump lands asynchronously in the worklet).
+  let pendingSeek = $state<{ slot: number; fraction: number } | null>(null);
+  $effect(() => {
+    if (!pendingSeek || player.headSlot !== pendingSeek.slot || !player.duration) return;
+    player.seek(pendingSeek.fraction * player.duration);
+    pendingSeek = null;
+  });
+  const q = $derived(unlock ? `&unlock=${encodeURIComponent(unlock)}` : "");
+  // One zip of every track's newest version; the Worker builds it from the same share.
+  // Full deliverables (Dropbox etc.); the Worker only sends this on links that allow downloads.
+  const deliverables = $derived(player.offline ? null : deliverablesUrl ?? player.manifest?.album?.deliverables_url ?? null);
+  const deliverablesHost = $derived.by(() => {
+    try { return /(^|\.)dropbox\.com$/i.test(new URL(deliverables ?? "").hostname) ? " on Dropbox" : ""; } catch { return ""; }
+  });
+  // File-name titles (Song_Mix3_Master2) wrap at the underscores, not mid-word.
+  const breakable = (t: string) => t.replace(/_/g, "_\u200B");
+  const allUrl = $derived(canDownload && shareUrl && player.slots.length > 1 && !player.offline ? `${shareUrl}/download-all` : null);
+</script>
+
+<section class="tracks">
+  <div class="heading">
+    <span class="eyebrow">Tracks</span>
+    {#if (canDownload && formats.length > 1 && !player.offline) || allUrl}<span class="downloads">
+      {#if canDownload && formats.length > 1 && !player.offline}
+        <span class="fmt" role="radiogroup" aria-label="Download format" title="File format for downloads">
+          {#each formats as f}<button role="radio" aria-checked={format === f} class:on={format === f} onclick={() => pick(f)}>{f === "wav" ? "WAV" : "FLAC"}</button>{/each}
+        </span>
+      {/if}
+      {#if allUrl}<a class="btn small" href="{allUrl}?format={format}{q}" download title="Download the newest version of every track as {formatName}, in one zip"><Icon name="download" size={15} /> Download all</a>{/if}
+    </span>{/if}
+  </div>
+  <!-- One status strip: where the album stands, and the one thing to do next. -->
+  {#if canApprove || approval || deliverables || onsetapproved}
+    <div class="status" class:done={!!approval}>
+      <span class="stext">
+        {#if approval}
+          {@const ap2 = approval}
+          {@const by = `${ap2?.approved_by && ap2.approved_by !== "you" ? ` by ${ap2.approved_by}` : ""}${ap2?.approved_at ? ` on ${new Date(ap2.approved_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : ""}`}
+          <Icon name="check" size={14} /> <span title="Approved{by}">Approved<span class="by">{by}</span></span>{#if !deliverables && pending}<span class="soft"> · deliverables coming</span>{/if}
+        {:else if trackIds.length > 1}
+          {approvedCount} of {trackIds.length} tracks approved
+        {:else if canApprove}
+          Happy with it?
+        {:else if onsetapproved}
+          Waiting for approval
+        {/if}
+        {#if onsetapproved}<button class="small-link" onclick={() => onsetapproved(!approval)}>{approval ? "reset" : "mark approved"}</button>{/if}
+      </span>
+      {#if deliverables}<a class="btn small primary" href={deliverables} target="_blank" rel="noopener noreferrer" title="Opens the full deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{deliverablesHost}</a>
+      {:else if canApprove && !approving}<button class="btn small primary" onclick={startApprove} title="Approve the whole album: tells your engineer it's final and unlocks the deliverables"><Icon name="check" size={15} /> {album?.single ? "Approve" : "Approve album"}</button>
+      {:else if pending && !notifyOpen && !notifiedAs}<button class="btn small mailbtn" onclick={() => { notifyOpen = true; notifyError = null; }}><Icon name="mail" size={15} /> Email me</button>
+      {/if}
+    </div>
+  {/if}
+  {#if approving}
+    <form class="card approve" onsubmit={confirmApprove}>
+      <p><strong>Approve “{album?.title}”?</strong> {trackIds.length > 1 ? `This approves every track${approvedCount < trackIds.length ? ` (the ${trackIds.length - approvedCount} not yet approved at their newest version)` : ""} and tells` : "This tells"} your engineer {album?.single ? "it's" : "the album is"} final{album?.deliverables_pending ? ". The deliverables aren't up yet; you can get an email when they are" : ", which unlocks the full deliverables"}. If anything needs to change after this, contact them directly.</p>
+      <div class="row">
+        <input bind:value={approveName} placeholder="Your name" aria-label="Your name" maxlength="80" required />
+        <button class="btn primary" type="submit" disabled={approveBusy || !approveName.trim()}>{approveBusy ? "Approving…" : "Approve"}</button>
+        <button class="btn" type="button" onclick={() => (approving = false)}>Cancel</button>
+      </div>
+      {#if approveError}<p class="err">{approveError}</p>{/if}
+    </form>
+  {/if}
+  {#if pending && (notifyOpen || notifiedAs)}
+    <div class="notify">
+      {#if notifyOpen}
+        <form class="notifyform" onsubmit={submitNotify}>
+          <input type="email" bind:value={notifyEmail} placeholder="you@example.com" aria-label="Your email" autocomplete="email" maxlength="254" required />
+          <button class="btn small primary" type="submit" disabled={notifyBusy || !notifyEmail.trim()}>{notifyBusy ? "Saving…" : "Notify me"}</button>
+          <button class="btn small" type="button" onclick={() => (notifyOpen = false)}>Not now</button>
+        </form>
+        <span class="hint">One email with this link when the deliverables are ready. Nothing else.</span>
+      {:else}
+        <span class="muted">We'll email {notifiedAs} when they're ready. <button class="small-link underline" onclick={() => { notifyEmail = notifiedAs ?? ""; notifyOpen = true; }}>change</button></span>
+      {/if}
+      {#if notifyError}<p class="err">{notifyError}</p>{/if}
+    </div>
+  {/if}
+  <ol>
+    {#each player.slots as slot, i (i)}
+      {@const versions = slot.ids.map((id) => player.tracks[id]).filter(Boolean)}
+      {@const primary = versions[0]}
+      {@const isHead = i === player.headSlot}
+      {@const shown = versions.find((v) => v.id === player.currentId) ?? primary}
+      {@const tid = trackIds[i]}
+      {@const ap = tid ? approvals[tid] ?? null : null}
+      {@const apShown = !!ap && !!shown?.meta && ap.version_id === shown.meta.versionId}
+      {@const apVersion = ap ? versions.find((v) => v.meta?.versionId === ap.version_id)?.meta : null}
+      <!-- The card selects the track (current in the player, comments follow it); the number plays it. -->
+      <li class:head={isHead} class:selected={isHead} class:okd={!!ap} role="button" tabindex="0" aria-label="Select {primary?.meta?.title ?? primary?.name}"
+        onclick={(e) => { if ((e.target as HTMLElement).closest("button, a, input, [role=radiogroup]")) return; if (!isHead) void player.jumpTo(i); }}
+        onkeydown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!isHead) void player.jumpTo(i); } }}>
+        <button class="play" class:on={isHead && player.playing} aria-label={isHead && player.playing ? "Pause" : `Play ${primary?.meta?.title ?? primary?.name}`} title={isHead && player.playing ? "Pause" : "Play"}
+          onclick={(e) => { e.stopPropagation(); if (isHead) player.toggle(); else void player.jumpTo(i).then(() => player.play()); }}>
+          {#if isHead && player.playing}<Icon name="pause" size={16} />
+          {:else}<span class="n num">{i + 1}</span><span class="hover"><Icon name="play" size={16} /></span>{/if}
+        </button>
+        <div class="body">
+          <div class="top">
+            <button class="title" title={isHead && player.playing ? "Pause" : "Play"} onclick={(e) => { e.stopPropagation(); if (isHead) player.toggle(); else void player.jumpTo(i).then(() => player.play()); }}>{breakable(primary?.meta?.title ?? primary?.name ?? "")}</button>
+            <!-- One version: the switch is hidden, so a name that says more than "v1" (Rough, a label) shows here. -->
+            {#if versions.length === 1 && shown?.meta && versionName(shown.meta) !== "v1"}<span class="vtag">{versionName(shown.meta)}</span>{/if}
+            <span class="dur num">{shown?.info ? samplesToClock(shown.info.totalSamples, shown.info.sampleRate, false) : ""}</span>
+            {#if tid && shown?.meta && (ap || canTrackApprove)}
+              {@const apTitle = ap ? `${apShown || versions.length < 2 ? "Approved" : `${apVersion ? versionName(apVersion) : "Another version"} approved`}${ap.approved_by && ap.approved_by !== "you" ? ` by ${ap.approved_by}` : ""} on ${new Date(ap.approved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}
+              <!-- One toggle per track: approve the version shown; tap again to take it back (until the album is approved). -->
+              <button class="btn small apv" class:on={apShown} class:other={!!ap && !apShown} disabled={!canTrackApprove || trackBusy === tid}
+                aria-pressed={apShown}
+                title={apShown ? `${apTitle}${onunapprovetrack && canTrackApprove ? ". Tap to undo" : ""}` : ap ? `${apTitle}. Tap to approve ${versionName(shown.meta)} instead` : "Approve this track: tells your engineer it's good to go. The deliverables unlock once the whole album is approved."}
+                onclick={(e) => { e.stopPropagation(); if (apShown) void unapproveTrack(tid); else void approveTrack(tid, shown.meta!.versionId); }}>
+                <Icon name="check" size={15} /><span class="apvtext">{apShown ? "Approved" : ap ? `Approve ${versionName(shown.meta)}` : "Approve"}</span>
+              </button>
+            {/if}
+            {#if canDownload && shown?.meta?.downloadUrl}
+              <a class="btn small dl" href="{shown.meta.downloadUrl}?format={format}{q}" download title="Download {shown.meta ? versionName(shown.meta) : ''} as {formatName}, the same samples as the bounce"><Icon name="download" size={15} /><span class="dltext"> Download</span></a>
+            {/if}
+          </div>
+          {#if shown?.meta?.peaks}
+            <Waveform peaks={shown.meta.peaks}
+              progress={isHead && shown.info ? player.frame / shown.info.totalSamples : null}
+              onseek={(f) => {
+                if (isHead) { const total = shown.info?.totalSamples ?? 0; if (total) player.seek(f * total); }
+                else { pendingSeek = { slot: i, fraction: f }; void player.jumpTo(i).then(() => player.play()); }
+              }} />
+          {/if}
+          <div class="versions" class:one={versions.length < 2}>
+            {#if versions.length > 1}
+              <span class="label">Version</span>
+              <VersionSwitch {versions} activeId={isHead ? player.currentId : (shown?.id ?? null)} compact onselect={(id) => void player.selectVersion(id).then(() => player.play())} />
+            {:else}
+              <span class="label single">1 version</span>
+            {/if}
+          </div>
+          {#if namingFor && namingFor.trackId === tid}
+            <form class="namerow" onsubmit={(e) => { e.preventDefault(); if (trackName.trim() && namingFor) void approveTrack(namingFor.trackId, namingFor.versionId, trackName.trim()); }} onclick={(e) => e.stopPropagation()}>
+              <input bind:value={trackName} placeholder="Your name" aria-label="Your name" maxlength="80" required />
+              <button class="btn small primary" type="submit" disabled={!trackName.trim() || trackBusy === tid}>Approve</button>
+              <button class="btn small" type="button" onclick={() => (namingFor = null)}>Cancel</button>
+            </form>
+          {/if}
+          {#if trackError && trackError.id === tid}<p class="err">{trackError.msg}</p>{/if}
+          {#if isHead && shown?.info && shown.meta}
+            <div class="meta num">
+              <span>{kHz(shown.info.sampleRate)} · {shown.info.bitDepth}-bit{shown.info.channels === 1 ? " · mono" : shown.info.channels > 2 ? ` · ${shown.info.channels} ch` : ""}</span>
+              <span title="Integrated loudness">{db(shown.meta.integratedLufs, "LUFS")}</span>
+              <span title="True peak">{db(shown.meta.truePeakDbtp, "dBTP")}</span>
+              {#if shown.md5Match === false}<span class="bad" title="The decoded audio doesn't match the file's MD5 checksum">checksum mismatch</span>{/if}
+              {#if player.contextRate && player.contextRate !== shown.info.sampleRate}<span class="warn" title="This device's audio output runs at {kHz(player.contextRate)}, so the system resamples">output {kHz(player.contextRate)}, resampled</span>{/if}
+            </div>
+          {/if}
+          {#if shown?.error}<div class="err">{shown.error}</div>{/if}
+        </div>
+      </li>
+    {/each}
+  </ol>
+</section>
+
+<style>
+  .approve { padding: 14px 16px; margin: 0 0 12px; display: grid; gap: 10px; }
+  .approve p { margin: 0; font-size: 14px; line-height: 1.5; }
+  .approve .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .approve input { flex: 1 1 180px; min-width: 0; }
+  /* One line of album status, with at most one action. */
+  .status { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; padding: 8px 8px 8px 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); font-size: 13.5px; color: var(--muted); min-height: 46px; }
+  .status.done { color: var(--ink); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  .status .stext { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+  .status.done .stext :global(svg) { color: var(--accent); }
+  .status .soft { color: var(--muted); }
+  .fmt { display: inline-flex; gap: 2px; padding: 3px; background: var(--panel-2); border-radius: var(--radius-sm); align-self: center; }
+  .fmt button { padding: 3px 9px; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .fmt button:hover { color: var(--ink); }
+  .fmt button.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .downloads { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+  .heading { margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  li { min-width: 0; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; padding: 12px 14px 12px 10px; border-radius: var(--radius); border: 1px solid transparent; transition: background .12s; cursor: pointer; }
+  li:hover { background: var(--panel); }
+  li:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  li.head { background: var(--panel); border-color: var(--line); cursor: default; }
+  .play { position: relative; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); color: var(--muted); margin-top: 2px; transition: background .12s, color .12s; }
+  .play .hover { display: none; }
+  .play:hover, .play:focus-visible { background: var(--accent); color: var(--accent-ink); }
+  .play:hover .n, .play:focus-visible .n { display: none; }
+  .play:hover .hover, .play:focus-visible .hover { display: grid; }
+  li.head .play { background: var(--accent-soft); color: var(--accent); }
+  li.head .play.on { background: var(--accent); color: var(--accent-ink); }
+  .n { font-size: 13px; font-weight: 500; }
+  .body { min-width: 0; display: grid; gap: 8px; }
+  .top { display: flex; align-items: center; gap: 12px; }
+  .title { font-size: 16px; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+  .title:hover { color: var(--accent); }
+  .dur { color: var(--muted); font-size: 13px; margin-left: auto; }
+  .vtag { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 500; color: var(--muted); background: var(--panel-2); border-radius: 999px; padding: 2px 8px; }
+  .dl { flex: none; }
+  .versions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .label { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .versions.one { display: none; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); }
+  .meta .bad { color: var(--bad); } .meta .warn { color: var(--warn); }
+  .err { color: var(--bad); font-size: 13px; margin: 0; }
+  .notify { display: grid; gap: 6px; margin: -2px 0 12px 4px; font-size: 13px; }
+  .notify .muted { color: var(--muted); }
+  .notify .hint { font-size: 12px; color: var(--faint); }
+  .notifyform { display: flex; gap: 8px; flex-wrap: wrap; }
+  .notifyform input { flex: 1 1 200px; min-width: 0; }
+  /* Approve toggle beside Download: outline until approved, filled accent once approved. */
+  .apv { flex: none; color: var(--accent); }
+  .apv.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .apv.other { border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); }
+  .apv:disabled { opacity: 1; cursor: default; }
+  .apv:disabled:not(.on) { opacity: .6; }
+  .mailbtn { color: var(--accent); }
+  .small-link.underline { text-decoration: underline; text-underline-offset: 2px; }
+  .small-link { font-size: 12px; color: var(--muted); }
+  .small-link:hover { color: var(--accent); }
+  .namerow { display: flex; gap: 8px; flex-wrap: wrap; }
+  .namerow input { flex: 1 1 160px; min-width: 0; }
+  /* Phones, upright or on their side (short and wide), get the compact rows. */
+  @media (max-width: 600px), (orientation: landscape) and (max-height: 500px) {
+    /* Long titles wrap onto a second line; the length, Approve and Download stay on the title's row. */
+    .title { white-space: normal; overflow-wrap: anywhere; flex: 1 1 auto; }
+    .dur { margin-left: 0; }
+    /* With no card edges on these rows, everything lines up with the title's first line
+       (24px tall) instead of centring on a title that wrapped. */
+    .top { align-items: flex-start; }
+    .dur { margin-top: 2px; }
+    .apv, .dl { margin-block: -4px; }
+    /* A slimmer number column; no "1 version" or "Version" labels. Only the
+       selected track shows its version switch and file details; the others are one line. */
+    li { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; padding: 10px 10px 10px 6px; }
+    .play { width: 36px; height: 36px; }
+    .body { gap: 6px; }
+    .top { gap: 8px; }
+
+    .versions .label { display: none; }
+    .meta { gap: 2px 10px; font-size: 12px; }
+    li:not(.head) .versions { display: none; }
+    /* The player bar already shows the current track's waveform, so the rows don't repeat it. */
+    li :global(.wave) { display: none; }
+    li:not(.head) { padding-block: 6px; align-items: start; }
+    li:not(.head) .play { width: 32px; height: 32px; margin: -4px 2px 0; }
+    /* Row actions are quiet icons; an approved track's check is filled. */
+    .apv, .dl { background: transparent; border-color: transparent; }
+    .apv:not(.on) { color: var(--faint); }
+    .apv.other { color: var(--accent); border-color: transparent; }
+    .apv.on { background: var(--accent-soft); color: var(--accent); }
+    .dl { color: var(--muted); }
+    .status { font-size: 13px; padding-left: 12px; }
+    /* Who and when move to the tooltip when there's an action beside them. */
+    .status:has(.btn) .by { display: none; }
+  }
+  /* Upright phones: Download and Approve become icon buttons so the title keeps its room. */
+  @media (max-width: 600px) {
+    .dltext, .apvtext { display: none; }
+    .apv, .dl { padding: 7px 10px; }
+  }
+</style>

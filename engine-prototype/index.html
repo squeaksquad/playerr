@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Playerr engine prototype</title>
+    <style>
+      :root { color-scheme: dark; --bg:#121518; --fg:#E4E8EC; --mut:#98A3AE; --line:#2B333B; --acc:#45B9B8; --warn:#E0A75C; --bad:#E06C6C; }
+      body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system, "IBM Plex Sans", system-ui, sans-serif; padding:24px; }
+      h1 { font-size:18px; margin:0 0 4px; }
+      .sub { color:var(--mut); margin:0 0 20px; }
+      .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
+      button { background:#1A1F24; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:8px 16px; font-size:14px; cursor:pointer; }
+      button:hover { border-color:var(--acc); }
+      button:disabled { opacity:.4; cursor:default; }
+      .mono { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+      .readouts { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px,1fr)); gap:10px; margin-bottom:20px; }
+      .ro { border:1px solid var(--line); border-radius:4px; padding:10px 12px; background:#1A1F24; }
+      .ro .k { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--mut); }
+      .ro .v { font-size:20px; margin-top:2px; }
+      .ro .v.small { font-size:14px; }
+      table { border-collapse:collapse; width:100%; margin-bottom:20px; font-size:13px; }
+      th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); }
+      th { color:var(--mut); font-weight:500; font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+      tr.current td { color:var(--acc); }
+      .ok { color:var(--acc); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+      #log { background:#0D1013; border:1px solid var(--line); border-radius:4px; padding:10px 12px; height:220px; overflow:auto; font-size:12px; white-space:pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>Playerr engine prototype</h1>
+    <p class="sub">Open two or more FLAC files. Playback runs libFLAC in a worker → AudioWorklet, gapless, at the file's sample rate. MD5 is checked against STREAMINFO as the file decodes. Alternate versions play in lockstep so a switch lands on the very next sample.</p>
+    <div class="row">
+      <input id="files" type="file" accept=".flac,audio/flac" multiple />
+      <label for="versions" class="mono" style="color:var(--mut)">alt versions of current:</label>
+      <input id="versions" type="file" accept=".flac,audio/flac" multiple />
+      <button id="fixtures">Load test fixtures (96k ×3 → 44.1k → 48k)</button>
+    </div>
+    <div class="row">
+      <label for="shareurl" class="mono" style="color:var(--mut)">share URL</label>
+      <input id="shareurl" type="url" placeholder="http://localhost:8787/s/…" class="mono" style="flex:1; min-width:320px; background:#1A1F24; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:6px 8px" />
+      <input id="sharepw" type="password" placeholder="password (if any)" class="mono" style="width:160px; background:#1A1F24; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:6px 8px" />
+      <button id="loadshare">Load share</button>
+      <button id="play" disabled>Play</button>
+      <button id="pause" disabled>Pause</button>
+      <button id="next" disabled>Next track</button>
+    </div>
+    <div class="row">
+      <input id="scrub" type="range" min="0" max="0" step="1" value="0" style="flex:1; min-width:240px" disabled />
+      <label for="seekto" class="mono">seek to sample</label>
+      <input id="seekto" type="number" min="0" step="1" value="1000000" class="mono" style="width:140px; background:#1A1F24; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:6px 8px" />
+      <button id="seekbtn" disabled>Seek</button>
+    </div>
+    <div class="row">
+      <label for="vol" class="mono" style="color:var(--mut)">output gain</label>
+      <input id="vol" type="range" min="-60" max="0" step="0.1" value="0" style="width:260px" />
+      <span id="voldb" class="mono" style="min-width:90px">0.0 dB</span>
+      <button id="unity">Unity (0 dB)</button>
+      <button id="mute">Mute</button>
+      <span id="unitybadge" class="mono ok" style="padding:4px 10px; border:1px solid currentColor; border-radius:4px">UNITY</span>
+      <button id="gaincheck" title="Render random 24-bit samples through a GainNode at 1.0 offline and compare bit for bit">Check gain stage</button>
+    </div>
+    <div class="readouts">
+      <div class="ro"><div class="k">Position (samples)</div><div id="pos" class="v mono">0</div></div>
+      <div class="ro"><div class="k">Position (time)</div><div id="time" class="v mono">0:00.000</div></div>
+      <div class="ro"><div class="k">File rate / bits</div><div id="filefmt" class="v mono">–</div></div>
+      <div class="ro"><div class="k">Context rate</div><div id="ctxrate" class="v mono">–</div></div>
+      <div class="ro"><div class="k">Buffered ahead</div><div id="buf" class="v mono">0.00 s</div></div>
+      <div class="ro"><div class="k">Underruns</div><div id="under" class="v mono">0</div></div>
+      <div class="ro"><div class="k">Output latency</div><div id="lat" class="v mono small">–</div></div>
+    </div>
+    <table>
+      <thead><tr><th>#</th><th>File</th><th>Rate</th><th>Bits</th><th>Ch</th><th>Frames</th><th>Seek pts</th><th>LUFS</th><th>dBTP</th><th>Decoded</th><th>MD5</th><th>A/B</th></tr></thead>
+      <tbody id="tracks"></tbody>
+    </table>
+    <div id="log" class="mono"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

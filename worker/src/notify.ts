@@ -1,0 +1,292 @@
+// Email notifications for admins: an hourly or daily digest of client
+// comments and single-track approvals, downloads (within a few minutes, or
+// daily), and album approvals (right away). Clients who asked get one email
+// when an album's deliverables are ready. A cron trigger runs runNotifications every 5 minutes; approvals are
+// sent from the approve route. Mail goes through the EMAIL (send_email)
+// binding; without it nothing is sent and the cursors don't move.
+
+import { now } from "./db.ts";
+import { decryptToken } from "./shares.ts";
+
+export type CommentsMode = "off" | "hourly" | "daily";
+export type DownloadsMode = "off" | "instant" | "daily";
+export interface NotificationPrefs {
+  email: string; comments: CommentsMode; downloads: DownloadsMode; approvals: number;
+  digest_hour: number; timezone: string; comments_checked_at: string; downloads_checked_at: string; updated_at: string;
+}
+
+type Mailer = { send(m: { from: { email: string; name: string }; to: string; subject: string; text: string; html: string }): Promise<unknown> };
+function mailer(env: Env): { m: Mailer; from: string } | null {
+  const m = (env as Env & { EMAIL?: Mailer }).EMAIL;
+  const e = env as Env & { EMAIL_FROM?: string; NOTIFY_FROM?: string };
+  const from = e.NOTIFY_FROM || e.EMAIL_FROM;
+  return m && from ? { m, from } : null;
+}
+export const emailReady = (env: Env) => mailer(env) !== null;
+
+export function validTimezone(tz: string): boolean {
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
+}
+function localHour(at: Date, tz: string): number {
+  const h = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(at);
+  return Number(h) % 24;
+}
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function clock(samples: number, rate: number): string {
+  const s = Math.max(0, Math.floor(samples / Math.max(1, rate)));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+const albumUrl = (env: Env, id: string) => new URL(`/admin/albums/${id}`, env.PUBLIC_BASE_URL).toString();
+const settingsUrl = (env: Env) => new URL("/admin?notifications", env.PUBLIC_BASE_URL).toString();
+
+/** `client`: an email to a client (no admin settings footer). */
+async function send(env: Env, to: string, subject: string, lines: string[], html: string, client = false): Promise<boolean> {
+  const m = mailer(env);
+  if (!m) return false;
+  const footer = client ? "" : `\n\nChange what Playerr emails you: ${settingsUrl(env)}`;
+  const htmlFooter = client ? "" : `<p style="color:#6b7280;font-size:12px;margin-top:24px"><a href="${esc(settingsUrl(env))}" style="color:#6b7280">Change what Playerr emails you</a></p>`;
+  try {
+    await m.m.send({
+      from: { email: m.from, name: "Playerr" }, to, subject,
+      text: `${lines.join("\n")}${footer}\n`,
+      html: `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.5;color:#1d2125">${html}${htmlFooter}</div>`,
+    });
+    return true;
+  } catch (e) {
+    console.error(JSON.stringify({ level: "error", where: "notify/send", subject, message: (e as Error).message }));
+    return false;
+  }
+}
+
+// ---- comments ---------------------------------------------------------------
+
+/** A version's name in players: "Rough" (or "Rough 2"), otherwise "v1", "v2" counted without the roughs. */
+interface Numbered { version_number: number | null; rough: number | null; roughs_before: number | null; roughs: number | null }
+function vname(v: Numbered): string {
+  if (v.version_number === null) return "";
+  if (v.rough) return (v.roughs ?? 0) > 1 ? `Rough ${(v.roughs_before ?? 0) + 1}` : "Rough";
+  return `v${v.version_number - (v.roughs_before ?? 0)}`;
+}
+
+interface CommentLine extends Numbered { album_id: string; album: string; track: string; version_number: number; sample_rate: number; author_name: string; position_samples: number; body: string; parent_id: string | null; created_at: string; label: string | null }
+
+/** Client comments (posted through a share link, not carried over from another version) after `since`. */
+async function commentsSince(db: D1Database, since: string, until: string): Promise<CommentLine[]> {
+  return (await db.prepare(
+    `SELECT a.id AS album_id, a.title AS album, t.title AS track, v.version_number, v.rough, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1 AND r.version_number < v.version_number) AS roughs_before, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1) AS roughs, v.sample_rate, c.author_name, c.position_samples, c.body, c.parent_id, c.created_at, s.label
+       FROM comments c JOIN versions v ON v.id = c.version_id JOIN tracks t ON t.id = v.track_id JOIN albums a ON a.id = t.album_id
+       LEFT JOIN shares s ON s.id = c.share_id
+      WHERE c.created_at > ? AND c.created_at <= ? AND c.share_id IS NOT NULL AND c.carried_from IS NULL
+      ORDER BY a.title, t.position, c.created_at LIMIT 300`,
+  ).bind(since, until).all<CommentLine>()).results;
+}
+
+interface TrackApprovalLine extends Numbered { album_id: string; album: string; track: string; version_number: number | null; approved_by: string | null; approved_at: string; label: string | null }
+
+/** Tracks a client approved one by one after `since`, in albums of more than one track (a single's
+ *  approval is the album's, which is emailed right away). Approvals that came with approving the
+ *  whole album are left to that email. */
+async function trackApprovalsSince(db: D1Database, since: string, until: string): Promise<TrackApprovalLine[]> {
+  return (await db.prepare(
+    `SELECT a.id AS album_id, a.title AS album, t.title AS track, v.version_number, v.rough, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1 AND r.version_number < v.version_number) AS roughs_before, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1) AS roughs, t.approved_by, t.approved_at, s.label
+       FROM tracks t JOIN albums a ON a.id = t.album_id
+       LEFT JOIN versions v ON v.id = t.approved_version_id LEFT JOIN shares s ON s.id = t.approved_share_id
+      WHERE t.approved_at > ? AND t.approved_at <= ? AND t.approved_share_id IS NOT NULL
+        AND (a.approved_at IS NULL OR t.approved_at <> a.approved_at)
+        AND (SELECT COUNT(*) FROM tracks t2 WHERE t2.album_id = a.id) > 1
+      ORDER BY a.title, t.position LIMIT 300`,
+  ).bind(since, until).all<TrackApprovalLine>()).results;
+}
+
+function commentsEmail(env: Env, rows: CommentLine[], approvals: TrackApprovalLine[], period: string) {
+  const byAlbum = new Map<string, CommentLine[]>();
+  for (const r of rows) byAlbum.set(r.album_id, [...(byAlbum.get(r.album_id) ?? []), r]);
+  const approvedBy = new Map<string, TrackApprovalLine[]>();
+  for (const r of approvals) approvedBy.set(r.album_id, [...(approvedBy.get(r.album_id) ?? []), r]);
+  const albums = new Map<string, string>();
+  for (const r of [...rows, ...approvals]) albums.set(r.album_id, r.album);
+  const n = rows.length, k = approvals.length;
+  const what = [n ? `${n} new ${n === 1 ? "comment" : "comments"}` : "", k ? `${k} ${k === 1 ? "track" : "tracks"} approved` : ""].filter(Boolean).join(", ");
+  const subject = albums.size === 1 ? `${what} on “${[...albums.values()][0]}”` : `${what} on ${albums.size} albums`;
+  const intro = `${n && k ? "New client comments and track approvals" : n ? "New client comments" : "Tracks approved by clients"} ${period}:`;
+  const lines = [intro];
+  let html = `<p>${esc(intro)}</p>`;
+  for (const [id, title] of albums) {
+    const list = byAlbum.get(id) ?? [];
+    lines.push("", `${title}  ${albumUrl(env, id)}`);
+    html += `<h3 style="margin:18px 0 6px;font-size:15px"><a href="${esc(albumUrl(env, id))}" style="color:#0f766e">${esc(title)}</a></h3><ul style="padding-left:18px;margin:0">`;
+    for (const t of approvedBy.get(id) ?? []) {
+      const text = `✓ ${t.approved_by ?? "The client"} approved ${t.track}${t.version_number ? ` (${vname(t)})` : ""}${t.label ? ` via “${t.label}”` : ""}`;
+      lines.push(`- ${text}`);
+      html += `<li style="margin:0 0 8px;color:#0f766e"><strong>${esc(text)}</strong></li>`;
+    }
+    for (const c of list) {
+      const where = `${c.track} (${vname(c)}) at ${clock(c.position_samples, c.sample_rate)}`;
+      const who = `${c.author_name}${c.parent_id ? " replied" : ""}`;
+      lines.push(`- ${who} on ${where}: ${c.body.replace(/\s+/g, " ").trim()}`);
+      html += `<li style="margin:0 0 8px"><strong>${esc(who)}</strong> on ${esc(where)}<br>${esc(c.body).replace(/\n/g, "<br>")}</li>`;
+    }
+    html += "</ul>";
+  }
+  if (n >= 300) { lines.push("", "(More than 300; open the albums to see the rest.)"); html += "<p>(More than 300; open the albums to see the rest.)</p>"; }
+  return { subject, lines, html };
+}
+
+// ---- downloads --------------------------------------------------------------
+
+interface DownloadLine extends Numbered { album_id: string; album: string; track: string; version_number: number; label: string | null; scope: string; at: string }
+
+async function downloadsSince(db: D1Database, since: string, until: string): Promise<DownloadLine[]> {
+  return (await db.prepare(
+    `SELECT a.id AS album_id, a.title AS album, t.title AS track, v.version_number, v.rough, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1 AND r.version_number < v.version_number) AS roughs_before, (SELECT COUNT(*) FROM versions r WHERE r.track_id = v.track_id AND r.rough = 1) AS roughs, s.label, s.scope, e.at
+       FROM events e JOIN shares s ON s.id = e.share_id JOIN versions v ON v.id = e.version_id JOIN tracks t ON t.id = v.track_id JOIN albums a ON a.id = t.album_id
+      WHERE e.kind = 'download' AND e.at > ? AND e.at <= ?
+      ORDER BY a.title, e.at LIMIT 500`,
+  ).bind(since, until).all<DownloadLine>()).results;
+}
+
+function downloadsEmail(env: Env, rows: DownloadLine[], period: string) {
+  const byAlbum = new Map<string, DownloadLine[]>();
+  for (const r of rows) byAlbum.set(r.album_id, [...(byAlbum.get(r.album_id) ?? []), r]);
+  const n = rows.length;
+  const subject = byAlbum.size === 1
+    ? `${n} ${n === 1 ? "file" : "files"} downloaded from “${rows[0]!.album}”`
+    : `${n} files downloaded from ${byAlbum.size} albums`;
+  const lines = [`Downloads ${period}:`];
+  let html = `<p>Downloads ${esc(period)}:</p>`;
+  for (const [id, list] of byAlbum) {
+    lines.push("", `${list[0]!.album}  ${albumUrl(env, id)}`);
+    html += `<h3 style="margin:18px 0 6px;font-size:15px"><a href="${esc(albumUrl(env, id))}" style="color:#0f766e">${esc(list[0]!.album)}</a></h3><ul style="padding-left:18px;margin:0">`;
+    // One line per track and link, with a count when it was downloaded more than once.
+    const grouped = new Map<string, { d: DownloadLine; count: number }>();
+    for (const d of list) {
+      const key = `${d.track}|${d.version_number}|${d.label ?? ""}`;
+      const g = grouped.get(key);
+      if (g) g.count++; else grouped.set(key, { d, count: 1 });
+    }
+    for (const { d, count } of grouped.values()) {
+      const text = `${d.track} (${vname(d)})${count > 1 ? ` ×${count}` : ""} via “${d.label ?? "Untitled link"}”`;
+      lines.push(`- ${text}`);
+      html += `<li>${esc(text)}</li>`;
+    }
+    html += "</ul>";
+  }
+  return { subject, lines, html };
+}
+
+// ---- approvals --------------------------------------------------------------
+
+/** Email every admin who wants approvals. Called (in waitUntil) when a client approves an album. */
+export async function notifyApproval(env: Env, albumId: string): Promise<void> {
+  const a = await env.DB.prepare(
+    "SELECT a.id, a.title, a.artist, a.approved_by, a.approved_at, a.deliverables_url, s.label FROM albums a LEFT JOIN shares s ON s.id = a.approved_share_id WHERE a.id = ?",
+  ).bind(albumId).first<{ id: string; title: string; artist: string | null; approved_by: string | null; approved_at: string | null; deliverables_url: string | null; label: string | null }>();
+  if (!a?.approved_at) return;
+  const waiting = a.deliverables_url ? 0 : ((await env.DB.prepare("SELECT COUNT(*) AS n FROM deliverables_requests WHERE album_id = ? AND notified_at IS NULL").bind(a.id).first<{ n: number }>())?.n ?? 0);
+  const next = a.deliverables_url
+    ? "The deliverables link is now unlocked on links that allow downloads."
+    : `There's no deliverables link yet: add one in the album's Deliverables section${waiting ? ` and ${waiting === 1 ? "the client who asked" : `the ${waiting} people who asked`} will be emailed` : ""}.`;
+  const to = (await env.DB.prepare("SELECT email FROM notification_prefs WHERE approvals = 1").all<{ email: string }>()).results;
+  const who = a.approved_by ?? "The client";
+  const subject = `${who} approved “${a.title}”`;
+  const via = a.label ? ` via “${a.label}”` : "";
+  const lines = [`${who} approved “${a.title}”${a.artist ? ` by ${a.artist}` : ""}${via}. ${next}`, "", albumUrl(env, a.id)];
+  const html = `<p><strong>${esc(who)}</strong> approved <a href="${esc(albumUrl(env, a.id))}" style="color:#0f766e">“${esc(a.title)}”</a>${a.artist ? ` by ${esc(a.artist)}` : ""}${esc(via)}.</p><p>${esc(next)}</p>`;
+  await Promise.all(to.map((r) => send(env, r.email, subject, lines, html)));
+}
+
+// ---- deliverables ready (to clients who asked) --------------------------------
+
+/** Once an album's deliverables are unlocked (a link is set and the album is approved), email
+ *  each client who asked, once, with the share link they asked from. Requests from a link that
+ *  has since been revoked or expired are closed without an email. Safe to call any time. */
+export async function notifyDeliverables(env: Env, albumId: string): Promise<number> {
+  const a = await env.DB.prepare("SELECT id, title, artist, deliverables_url, approved_at FROM albums WHERE id = ?").bind(albumId)
+    .first<{ id: string; title: string; artist: string | null; deliverables_url: string | null; approved_at: string | null }>();
+  if (!a?.deliverables_url || !a.approved_at || !emailReady(env)) return 0;
+  const pending = (await env.DB.prepare(
+    `SELECT r.id, r.email, s.token_enc, s.revoked_at, s.expires_at, s.allow_download FROM deliverables_requests r JOIN shares s ON s.id = r.share_id
+      WHERE r.album_id = ? AND r.notified_at IS NULL LIMIT 50`,
+  ).bind(a.id).all<{ id: number; email: string; token_enc: string | null; revoked_at: string | null; expires_at: string | null; allow_download: number }>()).results;
+  let sent = 0;
+  for (const r of pending) {
+    const live = !r.revoked_at && (!r.expires_at || Date.parse(r.expires_at) > Date.now()) && !!r.allow_download;
+    const token = live && r.token_enc ? await decryptToken(env.SHARE_SECRET, r.token_enc) : null;
+    let ok = true;
+    if (live) {
+      const url = token ? new URL(`/s/${token}`, env.PUBLIC_BASE_URL).toString() : null;
+      const name = `“${a.title}”${a.artist ? ` by ${a.artist}` : ""}`;
+      const lines = [`The deliverables for ${name} are ready.`, "", url ? `Open the album and tap “Download deliverables”: ${url}` : "Open the album link you were sent and tap “Download deliverables”.",
+        "", "You're getting this because you asked to be emailed when they were ready. This is the only email you'll get about it."];
+      const html = `<p>The deliverables for <strong>${esc(name)}</strong> are ready.</p>`
+        + (url ? `<p><a href="${esc(url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px">Open the album</a></p><p>Then tap “Download deliverables”.</p>`
+          : "<p>Open the album link you were sent and tap “Download deliverables”.</p>")
+        + `<p style="color:#6b7280;font-size:12px">You're getting this because you asked to be emailed when they were ready. This is the only email you'll get about it.</p>`;
+      ok = await send(env, r.email, `Deliverables ready: ${a.title}`, lines, html, true);
+      if (ok) sent++;
+    }
+    if (ok) await env.DB.prepare("UPDATE deliverables_requests SET notified_at = ? WHERE id = ?").bind(now(), r.id).run();
+  }
+  return sent;
+}
+
+/** Cron safety net: albums with clients waiting whose deliverables are unlocked (a send that failed, say). */
+async function sweepDeliverables(env: Env): Promise<number> {
+  const ids = (await env.DB.prepare(
+    `SELECT DISTINCT r.album_id FROM deliverables_requests r JOIN albums a ON a.id = r.album_id
+      WHERE r.notified_at IS NULL AND a.deliverables_url IS NOT NULL AND a.approved_at IS NOT NULL LIMIT 20`,
+  ).all<{ album_id: string }>()).results;
+  let n = 0;
+  for (const { album_id } of ids) n += await notifyDeliverables(env, album_id);
+  return n;
+}
+
+// ---- the scheduled run ------------------------------------------------------
+
+const HOUR = 3600_000;
+/** Daily items go out in the digest hour, at most once per ~day (20 h covers DST shifts). */
+const dailyDue = (p: NotificationPrefs, at: Date, checked: string) => localHour(at, p.timezone) === p.digest_hour && at.getTime() - Date.parse(checked) >= 20 * HOUR;
+
+export async function runNotifications(env: Env, at = new Date()): Promise<{ sent: number }> {
+  if (!emailReady(env)) return { sent: 0 };
+  const until = at.toISOString();
+  const prefs = (await env.DB.prepare("SELECT * FROM notification_prefs").all<NotificationPrefs>()).results;
+  let sent = await sweepDeliverables(env);
+  for (const p of prefs) {
+    // Comments
+    const commentsDue = p.comments === "hourly" ? at.getTime() - Date.parse(p.comments_checked_at) >= HOUR - 60_000
+      : p.comments === "daily" ? dailyDue(p, at, p.comments_checked_at) : false;
+    if (commentsDue) {
+      const rows = await commentsSince(env.DB, p.comments_checked_at, until);
+      const approvals = await trackApprovalsSince(env.DB, p.comments_checked_at, until);
+      const any = rows.length + approvals.length > 0;
+      const ok = !any || await send(env, p.email, ...spread(commentsEmail(env, rows, approvals, p.comments === "hourly" ? "in the last hour" : "since yesterday")));
+      if (ok) { await env.DB.prepare("UPDATE notification_prefs SET comments_checked_at = ? WHERE email = ?").bind(until, p.email).run(); if (any) sent++; }
+    } else if (p.comments === "off") {
+      await env.DB.prepare("UPDATE notification_prefs SET comments_checked_at = ? WHERE email = ?").bind(until, p.email).run();
+    }
+    // Downloads
+    const downloadsDue = p.downloads === "instant" || (p.downloads === "daily" && dailyDue(p, at, p.downloads_checked_at));
+    if (downloadsDue) {
+      const rows = await downloadsSince(env.DB, p.downloads_checked_at, until);
+      const ok = !rows.length || await send(env, p.email, ...spread(downloadsEmail(env, rows, p.downloads === "daily" ? "since yesterday" : "in the last few minutes")));
+      if (ok) { await env.DB.prepare("UPDATE notification_prefs SET downloads_checked_at = ? WHERE email = ?").bind(until, p.email).run(); if (rows.length) sent++; }
+    } else if (p.downloads === "off") {
+      await env.DB.prepare("UPDATE notification_prefs SET downloads_checked_at = ? WHERE email = ?").bind(until, p.email).run();
+    }
+  }
+  return { sent };
+}
+const spread = (e: { subject: string; lines: string[]; html: string }) => [e.subject, e.lines, e.html] as const;
+
+/** A sample email so the admin can check delivery. */
+export async function sendTest(env: Env, to: string): Promise<boolean> {
+  return send(env, to, "Playerr notifications are working",
+    ["This is a test from Playerr. Comment digests, downloads and approvals will arrive at this address as you've set them."],
+    "<p>This is a test from Playerr. Comment digests, downloads and approvals will arrive at this address as you've set them.</p>");
+}
+
+export function defaultPrefs(email: string): NotificationPrefs {
+  const t = now();
+  return { email, comments: "daily", downloads: "instant", approvals: 1, digest_hour: 9, timezone: "UTC", comments_checked_at: t, downloads_checked_at: t, updated_at: t };
+}

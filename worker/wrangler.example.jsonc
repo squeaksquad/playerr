@@ -1,0 +1,62 @@
+// Template. Copy to wrangler.jsonc (gitignored) and fill in your own values:
+//   cp wrangler.example.jsonc wrangler.jsonc
+// See "Self-hosting" in README.md for each setting. For local development the
+// copy works as it is.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "playerr",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "playerr.example.com", "custom_domain": true }],
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "playerr",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "AUDIO", "bucket_name": "playerr-audio" }
+  ],
+  // Cloudflare Email Sending, for admin sign-in codes (src/passkeys.ts). The
+  // sender's domain must be onboarded under Email → Email Sending.
+  "send_email": [{ "name": "EMAIL" }],
+  // Notification emails (src/notify.ts): comment digests and downloads.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // WAV downloads and the originals sweep decode FLAC in the Worker (src/flac.ts,
+  // about 150x real time at 96 kHz); an album zip of WAVs needs more than 30 s.
+  "limits": { "cpu_ms": 300000 },
+  "ratelimits": [
+    { "name": "SHARE_RL", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    // Audio streaming is many Range requests per track; keep the token-guessing
+    // limiter above for lookups and give playback its own generous budget.
+    { "name": "AUDIO_RL", "namespace_id": "1002", "simple": { "limit": 3000, "period": 60 } }
+  ],
+  "containers": [
+    { "class_name": "IngestContainer", "image": "../ingest/Dockerfile", "max_instances": 1, "instance_type": "basic" }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "INGEST", "class_name": "IngestContainer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["IngestContainer"] }],
+  // The built client + admin app. Unknown paths fall through to the Worker,
+  // which serves index.html for /, /admin* and /s/:token (see src/index.ts).
+  "assets": { "directory": "../app/dist", "binding": "ASSETS" },
+  "vars": {
+    "MAX_PART_BYTES": "67108864",
+    // Production origins. .dev.vars overrides both locally (the container
+    // reaches the dev Worker through host.docker.internal).
+    "PUBLIC_BASE_URL": "https://playerr.example.com",
+    "EMAIL_FROM": "signin@example.com",
+    // Sender for notification emails (src/notify.ts); falls back to EMAIL_FROM.
+    "NOTIFY_FROM": "digest@example.com",
+    "INTERNAL_API_BASE": "https://playerr.example.com"
+    // Optional, with a Cloudflare Access application covering /auth/access
+    // (README, Self-hosting step 7): add a comma above and uncomment.
+    // "ACCESS_TEAM_DOMAIN": "<team>.cloudflareaccess.com",
+    // "ACCESS_AUD": "<the application's AUD tag>"
+  }
+}

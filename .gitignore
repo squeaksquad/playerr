@@ -1,0 +1,22 @@
+# Secrets — never commit
+.secrets.local
+.secrets.*
+.dev.vars
+.dev.vars.*
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Local state and build output
+.wrangler/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+
+# Backup settings (tokens)
+backup.env
