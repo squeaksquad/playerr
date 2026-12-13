@@ -426,9 +426,12 @@
   .namerow input { flex: 1 1 160px; min-width: 0; }
   /* Phones, upright or on their side (short and wide), get the compact rows. */
   @media (max-width: 600px), (orientation: landscape) and (max-height: 500px) {
-    /* Long titles wrap onto a second line; the length, Approve and Download stay on the title's row. */
-    .title { white-space: normal; overflow-wrap: anywhere; flex: 1 1 auto; }
-    .dur { margin-left: 0; }
+    /* The title gets the whole first line (beside the length and buttons it wrapped a few letters at
+       a time, worst in the narrow track column of a phone on its side); length, version tag, Approve
+       and Download go on the line under it, the buttons at the right. */
+    .title { white-space: normal; overflow-wrap: anywhere; flex: 1 1 100%; }
+    .top { flex-wrap: wrap; row-gap: 2px; }
+    .dur { margin-left: 0; margin-right: auto; }
     /* The number, length, Approve and Download centre on the title, however many lines it
        wraps to. The body's rows join the card's grid so the number can sit beside the title
        row alone, not centred on the whole card (version switch, waveform, details). */
@@ -440,7 +443,7 @@
        selected track shows its version switch and file details; the others are one line. */
     li { grid-template-columns: 36px minmax(0, 1fr); gap: 6px 10px; padding: 10px 10px 10px 6px; }
     .play { width: 36px; height: 36px; }
-    .top { gap: 8px; }
+    .top { column-gap: 8px; }
 
     .versions .label { display: none; }
     .meta { gap: 2px 10px; font-size: 12px; }
@@ -466,11 +469,6 @@
     .dltext, .apvtext { display: none; }
     .dl { padding: 7px 10px; }
     .apvshort { display: inline; }
-    /* The title gets the whole first line (it wrapped three ways beside the length and buttons);
-       length, version tag, Approve and Download go on the line under it, the buttons at the right. */
-    .top { flex-wrap: wrap; row-gap: 2px; }
-    .title { flex: 1 1 100%; }
-    .dur { margin-right: auto; }
     .apv { gap: 4px; padding: 4px 10px 4px 8px; font-size: 12.5px; font-weight: 500; border-radius: 999px; }
     .apv:not(.on) { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
     .apv.on { border-color: transparent; }
