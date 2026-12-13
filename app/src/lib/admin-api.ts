@@ -26,7 +26,8 @@ export interface Track { id: string; album_id: string; position: number; title: 
 /** Someone else on the project (migration 0025): emailed on approvals, can sign in to listen, and with
  *  can_add_links add their own deliverables links. */
 export interface Collaborator { id: string; album_id: string; email: string; name: string | null; can_add_links: number; created_at: string; signed_in: boolean }
-export interface CollaboratorLinkRow { id: string; album_id: string; track_id: string | null; collaborator_id: string; label: string; url: string; by: string; created_at: string; updated_at: string }
+/** A labeled deliverables link: a collaborator's (`by` their name or address), or the engineer's (`collaborator_id` and `by` null). */
+export interface CollaboratorLinkRow { id: string; album_id: string; track_id: string | null; collaborator_id: string | null; label: string; url: string; by: string | null; created_at: string; updated_at: string }
 type CollaboratorsState = { collaborators: Collaborator[]; collaborator_links: CollaboratorLinkRow[] };
 export interface AlbumDetail extends Album, Partial<CollaboratorsState> { tracks: Track[];
   /** Clients who asked to be emailed when the deliverables are ready (the album's, or with track_id one track's). */
@@ -205,6 +206,9 @@ export const admin = {
     call<CollaboratorsState>(`/collaborators/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   removeCollaborator: (id: string) => call<CollaboratorsState>(`/collaborators/${id}`, { method: "DELETE" }),
   reinviteCollaborator: (id: string) => call<{ sent: boolean }>(`/collaborators/${id}/invite`, { method: "POST" }),
+  addLink: (albumId: string, body: { label: string; url: string; track_id?: string | null }) =>
+    call<CollaboratorsState>(`/albums/${albumId}/links`, { method: "POST", body: JSON.stringify(body) }),
+  updateLink: (id: string, body: { label?: string; url?: string }) => call<CollaboratorsState>(`/collaborator-links/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   removeCollaboratorLink: (id: string) => call<CollaboratorsState>(`/collaborator-links/${id}`, { method: "DELETE" }),
   setTrackDeliverables: (id: string, url: string | null) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ deliverables_url: url }) }),
   setTrackApproved: (id: string, approved: boolean, versionId?: string) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ approved, version_id: versionId }) }),

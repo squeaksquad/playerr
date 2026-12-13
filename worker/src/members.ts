@@ -9,7 +9,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { checkMemberSession } from "./auth.ts";
-import { collaboratorShareId, collaboratorToken, LABEL_MAX, MAX_LINKS, onBehalf, validLinkUrl, type CollaboratorRow, type LinkRow } from "./collaborators.ts";
+import { checkLink, collaboratorShareId, collaboratorToken, MAX_LINKS, onBehalf, type CollaboratorRow, type LinkRow } from "./collaborators.ts";
 import { type AlbumRow, type TrackRow } from "./db.ts";
 import { approveAlbum } from "./shares.ts";
 import { now } from "./db.ts";
@@ -109,15 +109,6 @@ members.delete("/tracks/:id/approve", async (c) => {
 // ---- their own deliverables links ----
 
 type LinkBody = { label?: string; url?: string; track_id?: string | null };
-function checkLink(b: LinkBody, partial: boolean): string | null {
-  if (!partial || b.label !== undefined) {
-    const l = b.label?.trim() ?? "";
-    if (!l) return "give the link a name, like “Multitracks”";
-    if (l.length > LABEL_MAX) return `the name is at most ${LABEL_MAX} characters`;
-  }
-  if ((!partial || b.url !== undefined) && !validLinkUrl(b.url?.trim() ?? "")) return "the link must be an https:// URL";
-  return null;
-}
 const trackTitle = async (env: Env, id: string | null) =>
   (id ? (await env.DB.prepare("SELECT title FROM tracks WHERE id = ?").bind(id).first<{ title: string }>())?.title ?? null : null);
 const myLinks = async (env: Env, collaboratorId: string) =>

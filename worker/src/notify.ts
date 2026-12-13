@@ -285,19 +285,19 @@ function prompt(url: string, what: string) {
   return { line, html: `<p>Add your deliverables for ${esc(what)} (multitracks, stems) and they'll show up next to the others.</p><p><a href="${esc(url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px">Add your deliverables</a></p>` };
 }
 
-/** A collaborator's link is up and visible to clients: tell the album's other collaborators
+/** A labeled link (a collaborator's, or the engineer's) is up and visible to clients: tell the album's other collaborators
  *  (the artist and management, if they're listed) with the link itself. */
 export async function notifyLinkLive(env: Env, linkId: string): Promise<void> {
   const l = await env.DB.prepare(
     `SELECT l.label, l.url, l.track_id, l.collaborator_id, l.album_id, a.title AS album, a.artist, a.approved_at, a.single, t.title AS track, t.approved_at AS track_approved,
-            COALESCE(c.name, c.email) AS who
-       FROM deliverable_links l JOIN albums a ON a.id = l.album_id JOIN collaborators c ON c.id = l.collaborator_id LEFT JOIN tracks t ON t.id = l.track_id
+            COALESCE(c.name, c.email, 'The engineer') AS who
+       FROM deliverable_links l JOIN albums a ON a.id = l.album_id LEFT JOIN collaborators c ON c.id = l.collaborator_id LEFT JOIN tracks t ON t.id = l.track_id
       WHERE l.id = ?`,
-  ).bind(linkId).first<{ label: string; url: string; track_id: string | null; collaborator_id: string; album_id: string; album: string; artist: string | null; approved_at: string | null; single: number; track: string | null; track_approved: string | null; who: string }>();
+  ).bind(linkId).first<{ label: string; url: string; track_id: string | null; collaborator_id: string | null; album_id: string; album: string; artist: string | null; approved_at: string | null; single: number; track: string | null; track_approved: string | null; who: string }>();
   if (!l) return;
   const live = l.track_id ? !!l.track_approved && !l.single : !!l.approved_at;
   if (!live) return;
-  const to = (await env.DB.prepare("SELECT email FROM collaborators WHERE album_id = ? AND id <> ?").bind(l.album_id, l.collaborator_id).all<{ email: string }>()).results;
+  const to = (await env.DB.prepare("SELECT email FROM collaborators WHERE album_id = ? AND id IS NOT ?").bind(l.album_id, l.collaborator_id).all<{ email: string }>()).results;
   const what = l.track ? `“${l.track}” (from “${l.album}”${l.artist ? ` by ${l.artist}` : ""})` : `“${l.album}”${l.artist ? ` by ${l.artist}` : ""}`;
   const why = "You're getting this because you're listed as a collaborator on this album.";
   const subject = `${l.label} for “${l.track ?? l.album}” is ready`;

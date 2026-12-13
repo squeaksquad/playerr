@@ -202,7 +202,9 @@ show in the downloads email "via “<name> (collaborator)”".
 | PATCH | `/api/collaborators/:id` | `{name?, can_add_links?}`; turning links on emails them |
 | POST | `/api/collaborators/:id/invite` | email the invitation again |
 | DELETE | `/api/collaborators/:id` | remove: revokes their player's link, deletes their links |
-| DELETE | `/api/collaborator-links/:id` | take down one collaborator link |
+| POST | `/api/albums/:id/links` | `{label, url, track_id?}` (migration 0026): the engineer's own labeled deliverables link ("Mixing deliverables" beside the mastering link), for the album or one track; stored in `deliverable_links` with `collaborator_id` NULL (20 per album). Clients see it as they see collaborators' links, with no name beside it |
+| PATCH | `/api/collaborator-links/:id` | `{label?, url?}`: rename or repoint a labeled link (the engineer's or a collaborator's) |
+| DELETE | `/api/collaborator-links/:id` | take down one labeled link (the engineer's or a collaborator's) |
 | GET | `/api/albums/:id` | also returns `collaborators` (with `signed_in`) and `collaborator_links` |
 | GET | `/m/me` | the signed-in collaborator's albums |
 | POST | `/m/albums/:id/open` | `{token}` of the share behind their player |

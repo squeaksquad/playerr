@@ -28,7 +28,11 @@ Open `http://localhost:5174/s/<token>` with a share token from the Worker
   one email with the link once they are). Approving asks for a name and
   unlocks **Download deliverables** ("… on Dropbox" for a Dropbox link),
   which opens the link in a new tab. Admin shows who approved, and can reset
-  the approval or mark the album approved.
+  the approval or mark the album approved. For more than one set of
+  deliverables (mixing deliverables beside the masters), "+ add another
+  labeled link" in the Deliverables section adds a named link for the album
+  or one track; each shows as its own button, under the same unlock rules as
+  collaborators' links (below).
   Each track also has its own **Approve** toggle beside Download (any link,
   at the version shown; filled once approved, "Approve v3" when another
   version was approved; tap again to undo until the album is approved; an

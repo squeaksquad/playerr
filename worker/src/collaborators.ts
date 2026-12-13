@@ -13,13 +13,13 @@ import { Hono } from "hono";
 import type { AdminVars } from "./auth.ts";
 import { now } from "./db.ts";
 import { decryptToken, EMAIL_RE, encryptToken, newToken, sha256Hex, type ShareRow } from "./shares.ts";
-import { notifyCollaboratorInvite } from "./notify.ts";
+import { notifyCollaboratorInvite, notifyLinkLive } from "./notify.ts";
 
 export interface CollaboratorRow { id: string; album_id: string; email: string; name: string | null; can_add_links: number; created_at: string }
-export interface LinkRow { id: string; album_id: string; track_id: string | null; collaborator_id: string; label: string; url: string; created_at: string; updated_at: string }
+export interface LinkRow { id: string; album_id: string; track_id: string | null; collaborator_id: string | null; label: string; url: string; created_at: string; updated_at: string }
 
 export const MAX_COLLABORATORS = 20;
-export const MAX_LINKS = 20;      // per collaborator
+export const MAX_LINKS = 20;      // per collaborator, and the engineer's per album
 export const LABEL_MAX = 60;
 export const NAME_MAX = 80;
 
@@ -33,12 +33,25 @@ export async function albumCollaborators(env: Env, albumId: string): Promise<Col
   return (await env.DB.prepare("SELECT * FROM collaborators WHERE album_id = ? ORDER BY created_at, email").bind(albumId).all<CollaboratorRow>()).results;
 }
 
-/** Collaborator links of an album, with who added them (name, else nothing for clients). */
+type LinkBody = { label?: string; url?: string; track_id?: string | null };
+/** What's wrong with a link's label or URL, if anything (`partial`: only the fields given). */
+export function checkLink(b: LinkBody, partial: boolean): string | null {
+  if (!partial || b.label !== undefined) {
+    const l = b.label?.trim() ?? "";
+    if (!l) return "give the link a name, like “Multitracks”";
+    if (l.length > LABEL_MAX) return `the name is at most ${LABEL_MAX} characters`;
+  }
+  if ((!partial || b.url !== undefined) && !validLinkUrl(b.url?.trim() ?? "")) return "the link must be an https:// URL";
+  return null;
+}
+
+/** Labeled deliverables links of an album (migrations 0025, 0026), with who added them:
+ *  a collaborator (name, else nothing for clients), or the engineer (collaborator_id NULL). */
 export async function albumLinks(env: Env, albumId: string) {
   return (await env.DB.prepare(
-    `SELECT l.*, c.name AS by_name, c.email AS by_email FROM deliverable_links l JOIN collaborators c ON c.id = l.collaborator_id
+    `SELECT l.*, c.name AS by_name, c.email AS by_email FROM deliverable_links l LEFT JOIN collaborators c ON c.id = l.collaborator_id
       WHERE l.album_id = ? ORDER BY l.created_at`,
-  ).bind(albumId).all<LinkRow & { by_name: string | null; by_email: string }>()).results;
+  ).bind(albumId).all<LinkRow & { by_name: string | null; by_email: string | null }>()).results;
 }
 
 const liveShare = (env: Env, collaboratorId: string) =>
@@ -79,7 +92,7 @@ export async function adminCollaborators(env: Env, albumId: string) {
   ).bind(albumId).all<{ collaborator_id: string }>()).results.map((r) => r.collaborator_id));
   return {
     collaborators: list.map((c) => ({ ...c, signed_in: seen.has(c.id) })),
-    collaborator_links: (await albumLinks(env, albumId)).map(({ by_email, by_name, ...l }) => ({ ...l, by: by_name || by_email })),
+    collaborator_links: (await albumLinks(env, albumId)).map(({ by_email, by_name, ...l }) => ({ ...l, by: by_name || by_email || null })),
   };
 }
 
@@ -145,7 +158,41 @@ collaboratorAdmin.delete("/collaborators/:id", async (c) => {
   return c.json(await adminCollaborators(c.env, row.album_id));
 });
 
-/** Take down one collaborator link. */
+/** The engineer's own labeled links (collaborator_id NULL): "Mixing deliverables" beside the
+ *  mastering link, for the whole album (track_id null) or one track. Clients see them under the
+ *  same rules as the album's and tracks' own links. */
+collaboratorAdmin.post("/albums/:id/links", async (c) => {
+  const albumId = c.req.param("id");
+  if (!(await c.env.DB.prepare("SELECT 1 FROM albums WHERE id = ?").bind(albumId).first())) return c.json({ error: "not found" }, 404);
+  const b = await c.req.json<LinkBody>().catch(() => ({} as LinkBody));
+  const bad = checkLink(b, false);
+  if (bad) return c.json({ error: bad }, 400);
+  const trackId = b.track_id || null;
+  if (trackId && !(await c.env.DB.prepare("SELECT 1 FROM tracks WHERE id = ? AND album_id = ?").bind(trackId, albumId).first()))
+    return c.json({ error: "that track isn't on this album" }, 400);
+  const n = (await c.env.DB.prepare("SELECT COUNT(*) AS n FROM deliverable_links WHERE album_id = ? AND collaborator_id IS NULL").bind(albumId).first<{ n: number }>())?.n ?? 0;
+  if (n >= MAX_LINKS) return c.json({ error: `at most ${MAX_LINKS} links` }, 400);
+  const at = now(), id = crypto.randomUUID();
+  await c.env.DB.prepare("INSERT INTO deliverable_links (id, album_id, track_id, collaborator_id, label, url, created_at, updated_at) VALUES (?,?,?,NULL,?,?,?,?)")
+    .bind(id, albumId, trackId, b.label!.trim(), b.url!.trim(), at, at).run();
+  // If clients can already see it, the collaborators hear of it.
+  c.executionCtx.waitUntil(notifyLinkLive(c.env, id));
+  return c.json(await adminCollaborators(c.env, albumId), 201);
+});
+
+/** Rename or repoint a labeled link (the engineer's or a collaborator's). */
+collaboratorAdmin.patch("/collaborator-links/:id", async (c) => {
+  const l = await c.env.DB.prepare("SELECT * FROM deliverable_links WHERE id = ?").bind(c.req.param("id")).first<LinkRow>();
+  if (!l) return c.json({ error: "not found" }, 404);
+  const b = await c.req.json<LinkBody>().catch(() => ({} as LinkBody));
+  const bad = checkLink(b, true);
+  if (bad) return c.json({ error: bad }, 400);
+  await c.env.DB.prepare("UPDATE deliverable_links SET label = ?, url = ?, updated_at = ? WHERE id = ?")
+    .bind(b.label?.trim() ?? l.label, b.url?.trim() ?? l.url, now(), l.id).run();
+  return c.json(await adminCollaborators(c.env, l.album_id));
+});
+
+/** Take down one labeled link (the engineer's or a collaborator's). */
 collaboratorAdmin.delete("/collaborator-links/:id", async (c) => {
   const l = await c.env.DB.prepare("SELECT album_id FROM deliverable_links WHERE id = ?").bind(c.req.param("id")).first<{ album_id: string }>();
   if (!l) return c.json({ error: "not found" }, 404);

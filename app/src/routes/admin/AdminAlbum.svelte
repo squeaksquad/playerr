@@ -161,6 +161,14 @@
     album: collabLinks.filter((l) => !l.track_id).map((l) => ({ id: l.id, label: l.label, url: l.url, by: l.by })),
     tracks: Object.fromEntries((album?.tracks ?? []).map((t) => [t.id, collabLinks.filter((l) => l.track_id === t.id).map((l) => ({ id: l.id, label: l.label, url: l.url, by: l.by }))])),
   });
+  // Labeled links of the engineer's own ("Mixing deliverables" beside the mastering link), album or one track.
+  let linkDraft = $state<{ id: string | null; label: string; url: string; track_id: string } | null>(null);   // id null = adding
+  async function saveLink() {
+    if (!album || !linkDraft) return;
+    const d = linkDraft, label = d.label.trim(), url = d.url.trim();
+    if (await collabCall(d.id ? admin.updateLink(d.id, { label, url }) : admin.addLink(album.id, { label, url, track_id: d.track_id || null }),
+      d.id ? `“${label}” saved.` : `“${label}” added. It shows on links that allow downloads once ${d.track_id ? "that track" : "the album"} is approved.`)) linkDraft = null;
+  }
   // A track's own deliverables (a single released from the album).
   let trackDelivFor = $state<string | null>(null), trackDelivDraft = $state("");
   async function saveTrackDeliverables(t: Track, url: string | null) {
@@ -758,7 +766,7 @@
     <UploadZone albumId={album.id} onchanged={() => void refresh()} />
 
     <section>
-      <div class="sect"><span class="eyebrow">Deliverables</span><span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>A link to the full deliverables, such as a Dropbox folder. Once the client approves the album from a link that allows downloads, that link shows a “Download deliverables” button. Clients can approve before it's added and ask to be emailed when it is.{album.single ? "" : " A track can have its own link too (a single from the album): expand its row under Tracks. It shows on that track once the track is approved."}</span></div>
+      <div class="sect"><span class="eyebrow">Deliverables</span><span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>A link to the full deliverables, such as a Dropbox folder. Once the client approves the album from a link that allows downloads, that link shows a “Download deliverables” button. Clients can approve before it's added and ask to be emailed when it is. For more than one set (mixing deliverables beside the masters), add labeled links: each shows as its own button under the same rule.{album.single ? "" : " A track can have its own link too (a single from the album): expand its row under Tracks. It shows on that track once the track is approved."}</span></div>
       {#if deliverablesDraft !== null}
         <form class="card deliv" onsubmit={(e) => { e.preventDefault(); void saveDeliverables(deliverablesDraft!.trim() || null); }}>
           <input id="album-deliverables" type="url" bind:value={deliverablesDraft} placeholder="https://www.dropbox.com/…" required />
@@ -779,11 +787,28 @@
       {#if collabLinks.length}
         <ul class="card collabs clinks">
           {#each collabLinks as l (l.id)}
-            <li><span class="cwho"><strong>{l.label}</strong> <span class="muted">from {l.by} · {linkScope(l.track_id)}</span>
+            <li><span class="cwho"><strong>{l.label}</strong> <span class="muted">{l.by ? `from ${l.by}` : "yours"} · {linkScope(l.track_id)}</span>
               <a class="dlink" href={l.url} target="_blank" rel="noopener noreferrer">{l.url}</a></span>
+              <button class="small-link" onclick={() => (linkDraft = { id: l.id, label: l.label, url: l.url, track_id: l.track_id ?? "" })}>change</button>
               <button class="small-link danger" onclick={() => collabCall(admin.removeCollaboratorLink(l.id), `“${l.label}” removed.`)}>remove</button></li>
           {/each}
         </ul>
+      {/if}
+      {#if linkDraft}
+        <form class="card deliv linkform" onsubmit={(e) => { e.preventDefault(); void saveLink(); }}>
+          <input class="linklabel" bind:value={linkDraft.label} placeholder="Name, like “Mixing deliverables”" aria-label="Link name" maxlength="60" required />
+          <input type="url" bind:value={linkDraft.url} placeholder="https://www.dropbox.com/…" aria-label="Link" required />
+          {#if !linkDraft.id && !album.single && album.tracks.length > 1}
+            <select bind:value={linkDraft.track_id} aria-label="For">
+              <option value="">Whole album</option>
+              {#each album.tracks as t (t.id)}<option value={t.id}>{t.title}</option>{/each}
+            </select>
+          {/if}
+          <button class="btn primary small" type="submit">Save</button>
+          <button class="btn small" type="button" onclick={() => (linkDraft = null)}>Cancel</button>
+        </form>
+      {:else}
+        <button class="small-link addlink" title="More deliverables beside the main link, such as mixing deliverables next to the masters" onclick={() => (linkDraft = { id: null, label: "", url: "", track_id: "" })}>+ add another labeled link</button>
       {/if}
       {#if album.deliverables_requests?.length}
         {@const waiting = album.deliverables_requests.filter((r) => !r.notified_at && !r.track_id)}
@@ -984,6 +1009,9 @@
   .collabs .title { font-weight: 600; }
   .collabs .dlink { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; color: var(--muted); font-size: 12.5px; }
   .clinks { margin-top: 10px; }
+  .linkform { margin-top: 10px; }
+  .linkform .linklabel { flex: 1 1 180px; }
+  .addlink { display: inline-block; margin-top: 8px; }
   .ccan { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; white-space: nowrap; }
   .collabadd .cname { flex: 1 1 180px; min-width: 0; }
   .singlebox { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; margin-left: auto; }
