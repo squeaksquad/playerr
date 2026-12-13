@@ -838,10 +838,12 @@
       <form class="card shareform" onsubmit={(e) => { e.preventDefault(); void createShare(); }}>
         <div class="field"><label for="share-scope">Scope</label>
           <select id="share-scope" bind:value={newShare.scope}><option value="album">Whole album</option><option value="track">One track</option></select>
-          {#if newShare.scope === "track"}
-            <select id="share-track" bind:value={newShare.scope_id} required><option value="" disabled>Choose a track</option>{#each album.tracks as t (t.id)}<option value={t.id}>{t.position}. {t.title}</option>{/each}</select>
-          {/if}
         </div>
+        {#if newShare.scope === "track"}
+          <div class="field"><label for="share-track">Track</label>
+            <select id="share-track" bind:value={newShare.scope_id} required><option value="" disabled>Choose a track</option>{#each album.tracks as t (t.id)}<option value={t.id}>{t.position}. {t.title}</option>{/each}</select>
+          </div>
+        {/if}
         <div class="field"><label for="share-label">Label</label><input id="share-label" bind:value={newShare.label} placeholder="e.g. Client review, round 2" /></div>
         <div class="field"><label for="share-preview" title="What Messages, Slack and email show for the link">Preview title</label><input id="share-preview" bind:value={newShare.preview_title} maxlength="120" placeholder={defaultPreview(newShare.scope, newShare.scope_id)} /></div>
         <div class="field"><label for="share-expires">Expires</label><input id="share-expires" type="number" min="1" bind:value={newShare.expires_days} placeholder="days (blank = never)" /></div>
@@ -1087,7 +1089,10 @@
   .linkrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   code { background: var(--panel-2); padding: 6px 10px; border-radius: 6px; font-size: 13px; word-break: break-all; }
   .shareform { padding: 14px 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; margin-bottom: 12px; }
-  .field { display: grid; gap: 4px; font-size: 13px; }
+  /* minmax(0, 1fr) and min-width: 0: a select is as wide as its longest option (a long
+     track title) and would otherwise push past its column into the next field. */
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 13px; min-width: 0; }
+  .field > select, .field > input { width: 100%; min-width: 0; }
   .field label { color: var(--muted); }
   select { padding-top: 9px; padding-bottom: 9px; }
   .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
