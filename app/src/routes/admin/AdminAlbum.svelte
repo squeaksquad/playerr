@@ -31,6 +31,8 @@
     await player.loadAdminAlbum(a);
   }
   const playingVersionId = $derived(player.playing ? player.versionId : null);
+  // Phones: long section explanations show one line ("…") until tapped (CSS .fold, under 760px).
+  const unfold = (e: Event) => (e.currentTarget as HTMLElement).classList.toggle("unfolded");
   onDestroy(() => player.destroy());
   // The browser tab shows the album (and the favicon, the logo), not just "Playerr"; back to that on leaving.
   $effect(() => { document.title = album ? `${album.title}${album.artist ? ` by ${album.artist}` : ""} · Playerr` : "Playerr"; });
@@ -603,7 +605,7 @@
       </div>
     {:else}
     <section>
-      <div class="sect"><span class="eyebrow">Tracks</span><span class="hint wide">Newest version shown. Drag a track by ⋮⋮ between rows to reorder, or onto another track to stack it as that track's newest version. Click next to a version number to label it ("Prod"). Expand a row for every version, to label, unstack or delete. Click a title to rename.</span><span class="hint narrow">Tap a title to rename; arrows reorder; › shows every version, stacking and delete.</span></div>
+      <div class="sect"><span class="eyebrow">Tracks</span><span class="hint wide">Newest version shown. Drag a track by ⋮⋮ between rows to reorder, or onto another track to stack it as that track's newest version. Click next to a version number to label it ("Prod"). Expand a row for every version, to label, unstack or delete. Click a title to rename.</span><span class="hint narrow fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>Tap a title to rename; arrows reorder; › shows every version, stacking and delete.</span></div>
       <div class="tablewrap">
       <table class="tracks">
         <colgroup>
@@ -632,7 +634,7 @@
               <td class="grip col-grip" title="Drag between rows to reorder, or onto a track to stack" onpointerdown={() => (armed = t.id)} onpointerup={() => { if (dragId === null) armed = null; }}>⋮⋮</td>
               <td class="num pos col-pos">{t.position}</td>
               <td class="expcell"><button class="exp" aria-label={open ? "Collapse versions" : "Show all versions"} aria-expanded={open} onclick={() => toggle(t.id)}><span class="chev" class:down={open}>›</span></button></td>
-              <td>{#if newest}<button class="rowplay" class:on={playingVersionId === newest.id} aria-label={playingVersionId === newest.id ? "Pause" : `Preview ${t.title}`} onclick={() => playingVersionId === newest.id ? player.pause() : void player.playVersion(newest.id)}><Icon name={playingVersionId === newest.id ? "pause" : "play"} size={13} /></button>{/if}</td>
+              <td class="playcell">{#if newest}<button class="rowplay" class:on={playingVersionId === newest.id} aria-label={playingVersionId === newest.id ? "Pause" : `Preview ${t.title}`} onclick={() => playingVersionId === newest.id ? player.pause() : void player.playVersion(newest.id)}><Icon name={playingVersionId === newest.id ? "pause" : "play"} size={13} /></button>{/if}</td>
               <td class="titlecell">
                 {#if editingTrack === t.id}
                   <!-- In place, like the version label: Enter or clicking away saves, Escape cancels. -->
@@ -647,14 +649,14 @@
                 {/if}
               </td>
               {#if newest}
-                <td class="num"><span class="vcell"><span class="vname">{tagOf(t, newest)}</span>{#if t.versions.length > 1}<span class="vcount"> of {t.versions.length}</span>{/if}{@render labelEdit(newest)}</span></td>
+                <td class="num col-ver"><span class="vcell"><span class="vname">{tagOf(t, newest)}</span>{#if t.versions.length > 1}<span class="vcount"> of {t.versions.length}</span>{/if}{@render labelEdit(newest)}</span></td>
                 <td class="num col-fmt">{kHz(newest.sample_rate)} · {newest.bit_depth}-bit</td>
                 <td class="num r col-len">{samplesToClock(newest.duration_samples, newest.sample_rate, false)}</td>
-                <td class="num r">{newest.integrated_lufs?.toFixed(1) ?? "–"}</td>
+                <td class="num r col-lufs">{newest.integrated_lufs?.toFixed(1) ?? "–"}</td>
                 <td class="num r col-tp">{newest.true_peak_dbtp?.toFixed(1) ?? "–"}</td>
                 <td class="file col-file" title={newest.original_filename}><bdi>{newest.original_filename}</bdi></td>
               {:else}
-                <td colspan="6" class="muted">no versions</td>
+                <td colspan="6" class="muted col-none">no versions</td>
               {/if}
               <td class="act">
                 {#if at === "onto" && dragId}
@@ -756,7 +758,7 @@
     <UploadZone albumId={album.id} onchanged={() => void refresh()} />
 
     <section>
-      <div class="sect"><span class="eyebrow">Deliverables</span><span class="hint">A link to the full deliverables, such as a Dropbox folder. Once the client approves the album from a link that allows downloads, that link shows a “Download deliverables” button. Clients can approve before it's added and ask to be emailed when it is.{album.single ? "" : " A track can have its own link too (a single from the album): expand its row under Tracks. It shows on that track once the track is approved."}</span></div>
+      <div class="sect"><span class="eyebrow">Deliverables</span><span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>A link to the full deliverables, such as a Dropbox folder. Once the client approves the album from a link that allows downloads, that link shows a “Download deliverables” button. Clients can approve before it's added and ask to be emailed when it is.{album.single ? "" : " A track can have its own link too (a single from the album): expand its row under Tracks. It shows on that track once the track is approved."}</span></div>
       {#if deliverablesDraft !== null}
         <form class="card deliv" onsubmit={(e) => { e.preventDefault(); void saveDeliverables(deliverablesDraft!.trim() || null); }}>
           <input id="album-deliverables" type="url" bind:value={deliverablesDraft} placeholder="https://www.dropbox.com/…" required />
@@ -795,7 +797,7 @@
     </section>
 
     <section>
-      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint">People on the project (mix engineer, producer, management, the artist). They're emailed when the client approves the album, or a track with its own deliverables, and can sign in with their address (at /projects, or “Collaborator? Sign in” on the client's link) to listen and to approve on the artist's behalf, which shows as theirs. Tick “can add links” for someone who delivers files too, such as multitracks: they get a panel to add their own deliverables links, and are asked for them when the album is approved. Leave it off when the delivery spec doesn't include their files.</span></div>
+      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>People on the project (mix engineer, producer, management, the artist). They're emailed when the client approves the album, or a track with its own deliverables, and can sign in with their address (at /projects, or “Collaborator? Sign in” on the client's link) to listen and to approve on the artist's behalf, which shows as theirs. Tick “can add links” for someone who delivers files too, such as multitracks: they get a panel to add their own deliverables links, and are asked for them when the album is approved. Leave it off when the delivery spec doesn't include their files.</span></div>
       {#if collaborators.length}
         <ul class="card collabs">
           {#each collaborators as c (c.id)}
@@ -1119,5 +1121,28 @@
     td.expcell { padding-left: 4px; padding-right: 6px; }
     .exp { width: 40px; height: 40px; border-radius: 8px; }
     .exp .chev { font-size: 24px; }
+  }
+  /* Phones: each track is a two-line card (title across, then version and loudness) instead of a
+     table squeezed to six columns, where titles wrapped a few letters at a time. */
+  @media (max-width: 760px) {
+    table.tracks, table.tracks > tbody { display: block; }
+    table.tracks > colgroup, table.tracks > thead { display: none; }
+    table.tracks > tbody > tr { display: block; }
+    table.tracks > tbody > tr.track { display: grid; grid-template-columns: auto 26px auto minmax(0, 1fr) auto; grid-template-areas: "exp play title title act" "exp play ver lufs act"; column-gap: 6px; row-gap: 2px; align-items: center; padding: 8px 6px 8px 2px; border-bottom: 1px solid var(--line); }
+    table.tracks > tbody > tr.track:last-child { border-bottom: 0; }
+    table.tracks > tbody > tr.track.open { border-bottom-color: transparent; }
+    table.tracks > tbody > tr.track > td { display: block; padding: 0; border: 0; min-width: 0; }
+    table.tracks > tbody > tr.track > :is(.col-grip, .col-pos, .col-fmt, .col-len, .col-tp, .col-file) { display: none; }
+    table.tracks > tbody > tr > td[colspan] { display: block; }
+    tr.track > .expcell { grid-area: exp; } tr.track > .playcell { grid-area: play; }
+    tr.track > .titlecell { grid-area: title; }
+    tr.track > .col-ver { grid-area: ver; font-size: 13px; color: var(--muted); }
+    tr.track > .col-lufs { grid-area: lufs; text-align: left; font-size: 13px; color: var(--muted); }
+    tr.track > .col-lufs::after { content: " LUFS"; }
+    tr.track > .col-none { grid-column: 3 / 5; grid-row: 2; font-size: 13px; }
+    tr.track > .act { grid-area: act; white-space: nowrap; }
+    .trackok { margin: 4px 6px 0 0; }
+    .hint.fold { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; cursor: pointer; }
+    .hint.fold:global(.unfolded) { -webkit-line-clamp: unset; line-clamp: none; }
   }
 </style>

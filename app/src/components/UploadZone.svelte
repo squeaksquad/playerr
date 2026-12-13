@@ -1,4 +1,6 @@
 <script lang="ts">
+  // Phones: these explanations show one line ("…") until tapped, as on the album page.
+  const unfold = (e: Event) => (e.currentTarget as HTMLElement).classList.toggle("unfolded");
   // Drop bounces here. Each file uploads to R2 through the Worker, then the
   // ingest container analyzes, encodes, verifies and registers it. A file
   // whose title matches an existing track becomes that track's next version.
@@ -61,12 +63,12 @@
 </script>
 
 <section class="upload">
-  <div class="sect"><span class="eyebrow">Add bounces</span><span class="hint">WAV, AIFF or FLAC. A file named like an existing track becomes its next version; anything else becomes a new track, which you can drag onto another track to stack it.</span></div>
+  <div class="sect"><span class="eyebrow">Add bounces</span><span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>WAV, AIFF or FLAC. A file named like an existing track becomes its next version; anything else becomes a new track, which you can drag onto another track to stack it.</span></div>
   <div class="labelrow">
     <label for="ingest-label">Next files you drop:</label>
     <input id="ingest-label" bind:value={label} placeholder="optional, e.g. Prod" maxlength="60" />
     <label class="roughbox" title="Name these versions “Rough”; the numbered versions count from v1 without them"><input type="checkbox" bind:checked={rough} /> Rough</label>
-    <span class="hint">Set these first. For a version already uploaded, click beside its number in the table (label) or expand its row (rough).</span>
+    <span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>Set these first. For a version already uploaded, click beside its number in the table (label) or expand its row (rough).</span>
   </div>
   <div class="zone" class:over={dragOver} role="button" tabindex="0" aria-label="Drop audio files or click to choose"
     ondragover={(e) => { e.preventDefault(); dragOver = true; }} ondragleave={() => (dragOver = false)}
@@ -128,4 +130,8 @@
   li.err .msg { color: var(--bad); }
   @media (max-width: 640px) { .sect { flex-direction: column; gap: 2px; } .hint { font-size: 12.5px; } li { grid-template-columns: 1fr auto; } .stage { grid-column: 1 / -1; text-align: left; } .labelrow { flex-wrap: wrap; } .labelrow input { width: 100%; } }
   .retry { margin-left: 8px; color: var(--accent); font-size: 12.5px; }
+  @media (max-width: 760px) {
+    .hint.fold { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; cursor: pointer; }
+    .hint.fold:global(.unfolded) { -webkit-line-clamp: unset; line-clamp: none; }
+  }
 </style>
