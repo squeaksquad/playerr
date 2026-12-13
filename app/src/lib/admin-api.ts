@@ -8,6 +8,8 @@ import { API_BASE, type Comment } from "./api.ts";
 
 export interface Album { id: string; slug: string; title: string; artist: string | null; artwork_key: string | null; deliverables_url: string | null;
   approved_at: string | null; approved_by: string | null; approved_share_id: string | null; single?: number; single_auto?: number; created_at: string; updated_at: string;
+  /** JSON array of addresses emailed when the album is approved, or null. */
+  collaborators?: string | null;
   /** Album list only: client comments since the admin last opened the album. */
   new_comments?: number;
   /** Album list only: newest version upload and newest client comment. */
@@ -183,7 +185,7 @@ export const admin = {
   removeArtwork: (id: string) => call<Album>(`/albums/${id}/artwork`, { method: "DELETE" }),
   /** The album's artwork for <img>; `v` changes with the image so a new one isn't served from cache. */
   artworkUrl: (a: Pick<Album, "id" | "artwork_key">) => a.artwork_key ? `${API_BASE}/api/albums/${a.id}/artwork?v=${a.artwork_key.slice(8, 20)}` : null,
-    updateAlbum: (id: string, body: { title?: string; artist?: string | null; deliverables_url?: string | null; approved?: boolean; single?: boolean | null }) => call<Album>(`/albums/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    updateAlbum: (id: string, body: { title?: string; artist?: string | null; deliverables_url?: string | null; approved?: boolean; single?: boolean | null; collaborators?: string[] | null }) => call<Album>(`/albums/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteAlbum: (id: string) => call<{ tracks_deleted: number; versions_deleted: number; files_deleted: number; links_revoked: number }>(`/albums/${id}`, { method: "DELETE" }),
   updateVersion: (id: string, body: { label?: string | null; rough?: boolean }) => call<{ id: string; label: string | null; rough: number }>(`/versions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   renameTrack: (id: string, title: string) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ title }) }),

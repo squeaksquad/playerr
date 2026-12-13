@@ -1,7 +1,7 @@
 // Email notifications for admins: an hourly or daily digest of client
 // comments and single-track approvals, downloads (within a few minutes, or
-// daily), and album approvals (right away). Clients who asked get one email
-// when an album's deliverables are ready. A cron trigger runs runNotifications every 5 minutes; approvals are
+// daily), and album approvals (right away; also to the album's collaborator
+// addresses). Clients who asked get one email when an album's deliverables are ready. A cron trigger runs runNotifications every 5 minutes; approvals are
 // sent from the approve route. Mail goes through the EMAIL (send_email)
 // binding; without it nothing is sent and the cursors don't move.
 
@@ -176,11 +176,11 @@ function downloadsEmail(env: Env, rows: DownloadLine[], period: string) {
 
 // ---- approvals --------------------------------------------------------------
 
-/** Email every admin who wants approvals. Called (in waitUntil) when a client approves an album. */
+/** Email every admin who wants approvals, and the album's collaborators. Called (in waitUntil) when a client approves an album. */
 export async function notifyApproval(env: Env, albumId: string): Promise<void> {
   const a = await env.DB.prepare(
-    "SELECT a.id, a.title, a.artist, a.approved_by, a.approved_at, a.deliverables_url, s.label FROM albums a LEFT JOIN shares s ON s.id = a.approved_share_id WHERE a.id = ?",
-  ).bind(albumId).first<{ id: string; title: string; artist: string | null; approved_by: string | null; approved_at: string | null; deliverables_url: string | null; label: string | null }>();
+    "SELECT a.id, a.title, a.artist, a.approved_by, a.approved_at, a.deliverables_url, a.collaborators, s.label FROM albums a LEFT JOIN shares s ON s.id = a.approved_share_id WHERE a.id = ?",
+  ).bind(albumId).first<{ id: string; title: string; artist: string | null; approved_by: string | null; approved_at: string | null; deliverables_url: string | null; collaborators: string | null; label: string | null }>();
   if (!a?.approved_at) return;
   const waiting = a.deliverables_url ? 0 : ((await env.DB.prepare("SELECT COUNT(*) AS n FROM deliverables_requests WHERE album_id = ? AND notified_at IS NULL").bind(a.id).first<{ n: number }>())?.n ?? 0);
   const next = a.deliverables_url
@@ -192,7 +192,23 @@ export async function notifyApproval(env: Env, albumId: string): Promise<void> {
   const via = a.label ? ` via “${a.label}”` : "";
   const lines = [`${who} approved “${a.title}”${a.artist ? ` by ${a.artist}` : ""}${via}. ${next}`, "", albumUrl(env, a.id)];
   const html = `<p><strong>${esc(who)}</strong> approved <a href="${esc(albumUrl(env, a.id))}" style="color:#0f766e">“${esc(a.title)}”</a>${a.artist ? ` by ${esc(a.artist)}` : ""}${esc(via)}.</p><p>${esc(next)}</p>`;
-  await Promise.all(to.map((r) => send(env, r.email, subject, lines, html)));
+  const admins = new Set(to.map((r) => r.email.toLowerCase()));
+  // Collaborators on the album: the same news without the admin links (they can't sign in).
+  const collab = parseCollaborators(a.collaborators).filter((e) => !admins.has(e));
+  const name = `“${a.title}”${a.artist ? ` by ${a.artist}` : ""}`;
+  const why = "You're getting this because you're listed as a collaborator on this album.";
+  const cLines = [`${who} approved ${name}.`, "", why];
+  const cHtml = `<p><strong>${esc(who)}</strong> approved <strong>${esc(name)}</strong>.</p><p style="color:#6b7280;font-size:12px">${esc(why)}</p>`;
+  await Promise.all([
+    ...to.map((r) => send(env, r.email, subject, lines, html)),
+    ...collab.map((e) => send(env, e, subject, cLines, cHtml, true)),
+  ]);
+}
+
+/** An album's collaborators column (a JSON array), tolerant of NULL or a bad value. */
+export function parseCollaborators(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter((e): e is string => typeof e === "string") : []; } catch { return []; }
 }
 
 // ---- deliverables ready (to clients who asked) --------------------------------

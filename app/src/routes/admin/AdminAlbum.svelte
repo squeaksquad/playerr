@@ -131,6 +131,21 @@
       flash(url ? "Deliverables link saved. Links that allow downloads now show “Download deliverables”." : "Deliverables link removed.");
     } catch (e) { error = (e as Error).message; }
   }
+  // ---- collaborators (also emailed when the album is approved) ----
+  const collaborators = $derived.by(() => { try { const v = JSON.parse(album?.collaborators ?? "[]"); return Array.isArray(v) ? (v as string[]) : []; } catch { return []; } });
+  let collaboratorDraft = $state("");
+  async function saveCollaborators(list: string[], added?: string) {
+    if (!album) return;
+    try {
+      const a = await admin.updateAlbum(album.id, { collaborators: list });
+      album = { ...album, ...a }; collaboratorDraft = "";
+      flash(added ? `${added} will be emailed when this album is approved.` : "Collaborator removed.");
+    } catch (e) { error = (e as Error).message; }
+  }
+  function addCollaborators() {
+    const add = collaboratorDraft.split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
+    if (add.length) void saveCollaborators([...collaborators, ...add.filter((e) => !collaborators.includes(e))], add.join(", "));
+  }
   async function setApproved(approved: boolean) {
     if (!album) return;
     try {
@@ -727,6 +742,21 @@
     </section>
 
     <section>
+      <div class="sect"><span class="eyebrow">Collaborators</span><span class="hint">Other people to email when the client approves this album, such as a producer or the label. They get the approval news only, without links to this admin.</span></div>
+      {#if collaborators.length}
+        <ul class="card collabs">
+          {#each collaborators as email (email)}
+            <li><span class="cemail">{email}</span><button class="small-link danger" onclick={() => saveCollaborators(collaborators.filter((e) => e !== email))}>remove</button></li>
+          {/each}
+        </ul>
+      {/if}
+      <form class="card deliv" onsubmit={(e) => { e.preventDefault(); addCollaborators(); }}>
+        <input id="album-collaborator" type="text" inputmode="email" autocomplete="off" bind:value={collaboratorDraft} placeholder="name@example.com" aria-label="Collaborator email" />
+        <button class="btn small" type="submit" disabled={!collaboratorDraft.trim()}>Add</button>
+      </form>
+    </section>
+
+    <section>
       <div class="sect" id="sharelinks"><span class="eyebrow">Share links</span></div>
       {#if created && !sharePanel}
         <div class="card createdbox">
@@ -861,6 +891,9 @@
   .deliv input { flex: 1 1 320px; min-width: 0; }
   .trackok { margin-left: 6px; vertical-align: middle; }
   .requests { margin: 8px 0 0; }
+  .collabs { list-style: none; margin: 0 0 8px; padding: 6px 16px; }
+  .collabs li { display: flex; gap: 12px; align-items: center; padding: 4px 0; }
+  .collabs .cemail { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .singlebox { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; margin-left: auto; }
   .singlebox input { accent-color: var(--accent); margin: 0; }
   .singlebox .faint { color: var(--faint); font-size: 12px; }

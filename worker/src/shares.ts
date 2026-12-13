@@ -494,7 +494,7 @@ publicShare.post("/:token/approve", async (c) => {
 // "Email me when the deliverables are ready": any link that allows downloads, while the
 // album has no deliverables link. One email per address and album (notify.ts sends it once
 // the link is set and the album approved). At most 20 addresses waiting per album.
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 publicShare.post("/:token/deliverables-notify", async (c) => {
   const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
   if (!r.ok) return c.json({ error: r.error }, r.status);

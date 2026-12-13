@@ -91,7 +91,7 @@ binding, var or limit goes in both. `npm run check` typechecks.
 | GET | `/albums` | list albums, each with `new_comments`: client comments since the admin last opened it (`GET /albums/:id` marks it seen, migration 0013), plus `last_upload` and `last_comment` for sorting |
 | POST | `/albums` | `{title, artist?}` → album; same title+artist returns the existing album |
 | GET | `/albums/:idOrSlug` | album with tracks and versions |
-| PATCH | `/albums/:id` | `{title?, artist?, deliverables_url?, approved?, single?}`; `deliverables_url` must be https (empty clears it) and reaches the share manifest only on links that allow downloads, once the album is approved. `approved: true` marks it approved by the admin, `false` resets the client's approval. `single` (migrations 0017, 0018): `true`/`false` is the admin's choice, `null` goes back to automatic, where an album is a single exactly while it has one track (`single_auto`; the routes that add, stack, unstack or delete tracks keep it in step). On a single, approving its track (any link, or the admin) approves the album and resetting either resets both; switching it on while a track is approved approves the album. A single's track links can also use `/s/:token/approve`, and the manifest's `album.single` tells the page |
+| PATCH | `/albums/:id` | `{title?, artist?, deliverables_url?, approved?, single?, collaborators?}`; `collaborators` (migration 0022) is a list of up to 20 addresses (lowercased, de-duplicated; `[]` or `null` clears) that also get the album-approval email, without admin links, and comes back as a JSON-array string; `deliverables_url` must be https (empty clears it) and reaches the share manifest only on links that allow downloads, once the album is approved. `approved: true` marks it approved by the admin, `false` resets the client's approval. `single` (migrations 0017, 0018): `true`/`false` is the admin's choice, `null` goes back to automatic, where an album is a single exactly while it has one track (`single_auto`; the routes that add, stack, unstack or delete tracks keep it in step). On a single, approving its track (any link, or the admin) approves the album and resetting either resets both; switching it on while a track is approved approves the album. A single's track links can also use `/s/:token/approve`, and the manifest's `album.single` tells the page |
 | DELETE | `/albums/:id` | delete an album with its tracks, versions, comments and upload jobs; its links and its tracks' links are revoked, and its audio (unless another version uses the same keys) and unfinished uploads leave R2 |
 | PUT | `/albums/:id/artwork` | body is the image (`content-type` image/jpeg, png or webp, ≤10 MB) → album. Stored content-addressed as `artwork/<sha256>.<ext>`; the previous image leaves R2 unless another album uses it (also on DELETE and album delete). The admin page scales images over 2 MB to a 1600px JPEG first |
 | DELETE | `/albums/:id/artwork` | remove the artwork |
@@ -206,6 +206,11 @@ route). Digests cover client comments through share links, not the admin's
 own or carried-forward copies, and tracks a client approved one by one in
 albums of more than one track (a single's approval is the album's; tracks
 approved by approving the album are in that email instead).
+
+Each album can also list collaborator addresses (migration 0022, the
+album's Collaborators section under Manage): they get the album-approval
+email too, without the admin links or settings footer. Addresses that are
+already admins getting approvals aren't emailed twice.
 
 Clients can ask to be emailed when the deliverables are ready (migration
 0016, `deliverables_requests`): any link that allows downloads, while the
