@@ -65,8 +65,9 @@ api.get("/albums/:id", async (c) => {
   const versions = (await c.env.DB.prepare(
     "SELECT v.* FROM versions v JOIN tracks t ON t.id = v.track_id WHERE t.album_id = ? ORDER BY t.position, v.version_number",
   ).bind(album.id).all<VersionRow>()).results;
-  const requests = (await c.env.DB.prepare("SELECT email, created_at, notified_at FROM deliverables_requests WHERE album_id = ? ORDER BY created_at")
-    .bind(album.id).all<{ email: string; created_at: string; notified_at: string | null }>()).results;
+  const requests = (await c.env.DB.prepare(
+    "SELECT r.email, r.created_at, r.notified_at, r.track_id, t.title AS track_title FROM deliverables_requests r LEFT JOIN tracks t ON t.id = r.track_id WHERE r.album_id = ? ORDER BY r.created_at",
+  ).bind(album.id).all<{ email: string; created_at: string; notified_at: string | null; track_id: string | null; track_title: string | null }>()).results;
   return c.json({
     ...album,
     deliverables_requests: requests,
@@ -272,9 +273,17 @@ api.post("/notifications/test", async (c) => {
 
 /** Rename a track. Versions, comments and shares follow the id, so nothing else moves. */
 api.patch("/tracks/:id", async (c) => {
-  const body = await c.req.json<{ title?: string; approved?: boolean; version_id?: string }>();
+  const body = await c.req.json<{ title?: string; approved?: boolean; version_id?: string; deliverables_url?: string | null }>();
   const track = await c.env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(c.req.param("id")).first<TrackRow>();
   if (!track) return c.json({ error: "not found" }, 404);
+  // The track's own deliverables link (shown on its card once the track is approved).
+  if (body.deliverables_url !== undefined) {
+    const url = body.deliverables_url?.trim() || null;
+    if (url !== null && !validDeliverablesUrl(url)) return c.json({ error: "deliverables link must be an https:// URL" }, 400);
+    await c.env.DB.prepare("UPDATE tracks SET deliverables_url = ? WHERE id = ?").bind(url, track.id).run();
+    if (url && track.approved_at) c.executionCtx.waitUntil(notifyDeliverables(c.env, track.album_id));
+    return c.json(await c.env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(track.id).first<TrackRow>());
+  }
   // Admin override of a track's approval: mark (newest version, by "you") or clear.
   if (body.approved !== undefined && body.title === undefined) {
     if (body.approved) {
@@ -287,6 +296,7 @@ api.patch("/tracks/:id", async (c) => {
       // A single: the track's approval is the album's (and unlocks the deliverables).
       const album = await c.env.DB.prepare("SELECT single FROM albums WHERE id = ?").bind(track.album_id).first<{ single: number }>();
       if (album?.single && await approveAlbum(c.env, track.album_id, at, "you", null)) c.executionCtx.waitUntil(notifyDeliverables(c.env, track.album_id));
+      else if (track.deliverables_url) c.executionCtx.waitUntil(notifyDeliverables(c.env, track.album_id));
     } else {
       await c.env.DB.prepare("UPDATE tracks SET approved_at = NULL, approved_by = NULL, approved_version_id = NULL, approved_share_id = NULL WHERE id = ?").bind(track.id).run();
       await c.env.DB.prepare("UPDATE albums SET approved_at = NULL, approved_by = NULL, approved_share_id = NULL WHERE id = ? AND single = 1").bind(track.album_id).run();

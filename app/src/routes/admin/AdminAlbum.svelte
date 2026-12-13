@@ -146,6 +146,18 @@
     const add = collaboratorDraft.split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
     if (add.length) void saveCollaborators([...collaborators, ...add.filter((e) => !collaborators.includes(e))], add.join(", "));
   }
+  // A track's own deliverables (a single released from the album).
+  let trackDelivFor = $state<string | null>(null), trackDelivDraft = $state("");
+  async function saveTrackDeliverables(t: Track, url: string | null) {
+    try {
+      const fresh = await admin.setTrackDeliverables(t.id, url);
+      const mine = album?.tracks.find((x) => x.id === t.id);
+      if (mine) mine.deliverables_url = fresh.deliverables_url ?? null;
+      trackDelivFor = null;
+      if (url && t.approved_at && album?.deliverables_requests?.some((r) => r.track_id === t.id && !r.notified_at)) setTimeout(() => void refresh(), 2500);
+      flash(url ? `Deliverables link saved for “${t.title}”. Its card shows it once the track is approved.` : `Deliverables link removed from “${t.title}”.`);
+    } catch (e) { error = (e as Error).message; }
+  }
   async function setApproved(approved: boolean) {
     if (!album) return;
     try {
@@ -566,6 +578,7 @@
       <div class="playerview">
         <div>
           {#if album.tracks.some((t) => t.versions.length)}<TrackList {player} deliverablesUrl={album.deliverables_url} approvals={trackApprovals} askName={false}
+            trackDeliverables={album.single ? {} : Object.fromEntries(album.tracks.map((t) => [t.id, t.deliverables_url ?? null]))}
             albumApproval={album.approved_at ? { approved_at: album.approved_at, approved_by: album.approved_by } : null} onsetapproved={(a) => void setApproved(a)}
             onapprovetrack={(tid, vid) => setTrackApproved(tid, true, vid)} onunapprovetrack={(tid) => setTrackApproved(tid, false)} />
           {:else}<p class="muted">Nothing to play yet. Add bounces under Manage.</p>{/if}
@@ -617,6 +630,7 @@
                 {:else}
                   <button class="title" onclick={() => { trackTitle = t.title; editingTrack = t.id; }} title="Rename">{t.title}</button>
                   {#if t.approved_at}{@const av = t.versions.find((v) => v.id === t.approved_version_id)}<span class="tag ok trackok" title="Approved{t.approved_by && t.approved_by !== 'you' ? ` by ${t.approved_by}` : ' by you'}, {when(t.approved_at)}"><Icon name="check" size={11} /> {av && t.versions.length > 1 ? `${tagOf(t, av)} ` : ""}approved</span>{/if}
+                  {#if t.deliverables_url && !album.single}<span class="tag trackok" title="Own deliverables link: {t.deliverables_url}"><Icon name="download" size={11} /> deliverables</span>{/if}
                 {/if}
               </td>
               {#if newest}
@@ -698,6 +712,21 @@
                           </select>
                         </label>
                       {/if}
+                      {#if !album.single}
+                        {#if trackDelivFor === t.id}
+                          <form class="deliv trackdeliv" onsubmit={(e) => { e.preventDefault(); void saveTrackDeliverables(t, trackDelivDraft.trim() || null); }}>
+                            <input type="url" bind:value={trackDelivDraft} placeholder="https://www.dropbox.com/… (this track's deliverables)" aria-label="Deliverables link for {t.title}" required />
+                            <button class="btn primary small" type="submit">Save</button>
+                            <button class="btn small" type="button" onclick={() => (trackDelivFor = null)}>Cancel</button>
+                          </form>
+                        {:else if t.deliverables_url}
+                          <span class="trackdeliv">Deliverables: <a class="dlink" href={t.deliverables_url} target="_blank" rel="noopener noreferrer">{t.deliverables_url}</a>
+                            <button class="small-link" onclick={() => { trackDelivDraft = t.deliverables_url ?? ""; trackDelivFor = t.id; }}>change</button>
+                            <button class="small-link danger" onclick={() => saveTrackDeliverables(t, null)}>remove</button></span>
+                        {:else}
+                          <button class="small-link" title="For a single released from the album: shown on this track's card once the client approves the track" onclick={() => { trackDelivDraft = ""; trackDelivFor = t.id; }}>add deliverables link</button>
+                        {/if}
+                      {/if}
                       <span class="spacer"></span>
                       <button class="small-link danger" onclick={() => askDelete(t.id)}>delete track</button>
                     {/if}
@@ -714,7 +743,7 @@
     <UploadZone albumId={album.id} onchanged={() => void refresh()} />
 
     <section>
-      <div class="sect"><span class="eyebrow">Deliverables</span><span class="hint">A link to the full deliverables, such as a Dropbox folder. Once the client approves the album from a link that allows downloads, that link shows a “Download deliverables” button. Clients can approve before it's added and ask to be emailed when it is.</span></div>
+      <div class="sect"><span class="eyebrow">Deliverables</span><span class="hint">A link to the full deliverables, such as a Dropbox folder. Once the client approves the album from a link that allows downloads, that link shows a “Download deliverables” button. Clients can approve before it's added and ask to be emailed when it is.{album.single ? "" : " A track can have its own link too (a single from the album): expand its row under Tracks. It shows on that track once the track is approved."}</span></div>
       {#if deliverablesDraft !== null}
         <form class="card deliv" onsubmit={(e) => { e.preventDefault(); void saveDeliverables(deliverablesDraft!.trim() || null); }}>
           <input id="album-deliverables" type="url" bind:value={deliverablesDraft} placeholder="https://www.dropbox.com/…" required />
@@ -733,10 +762,12 @@
         {@render approvalStatus()}
       {/if}
       {#if album.deliverables_requests?.length}
-        {@const waiting = album.deliverables_requests.filter((r) => !r.notified_at)}
+        {@const waiting = album.deliverables_requests.filter((r) => !r.notified_at && !r.track_id)}
+        {@const waitingTracks = album.deliverables_requests.filter((r) => !r.notified_at && r.track_id)}
         <p class="hint requests">
           {#if waiting.length}{waiting.map((r) => r.email).join(", ")} {waiting.length === 1 ? "asked" : "asked"} to be emailed when the deliverables are ready{album.deliverables_url && album.approved_at ? " (sending now)" : album.deliverables_url ? "; that happens once the album is approved" : "; that happens when you add the link and the album is approved"}.{/if}
-          {#if album.deliverables_requests.length > waiting.length} Emailed: {album.deliverables_requests.filter((r) => r.notified_at).map((r) => r.email).join(", ")}.{/if}
+          {#each waitingTracks as r}{r.email} asked to be emailed when “{r.track_title}” deliverables are ready (its own link, or the album's once approved). {/each}
+          {#if album.deliverables_requests.some((r) => r.notified_at)} Emailed: {album.deliverables_requests.filter((r) => r.notified_at).map((r) => `${r.email}${r.track_title ? ` (“${r.track_title}”)` : ""}`).join(", ")}.{/if}
         </p>
       {/if}
     </section>
@@ -890,6 +921,9 @@
   .deliv { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; padding: 10px 16px; }
   .deliv input { flex: 1 1 320px; min-width: 0; }
   .trackok { margin-left: 6px; vertical-align: middle; }
+  .trackdeliv { display: inline-flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  form.trackdeliv { flex: 1 1 100%; padding: 0; }
+  .trackdeliv .dlink { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
   .requests { margin: 8px 0 0; }
   .collabs { list-style: none; margin: 0 0 8px; padding: 6px 16px; }
   .collabs li { display: flex; gap: 12px; align-items: center; padding: 4px 0; }

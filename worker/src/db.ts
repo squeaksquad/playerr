@@ -13,7 +13,9 @@ export interface AlbumRow {
   created_at: string; updated_at: string;
 }
 export interface TrackRow { id: string; album_id: string; position: number; title: string; created_at: string;
-  approved_at?: string | null; approved_by?: string | null; approved_version_id?: string | null; approved_share_id?: string | null }
+  approved_at?: string | null; approved_by?: string | null; approved_version_id?: string | null; approved_share_id?: string | null;
+  /** The track's own deliverables (a single from the album), shown once the track is approved (migration 0024). */
+  deliverables_url?: string | null }
 export interface VersionRow {
   id: string; track_id: string; version_number: number; label: string | null; notes: string | null;
   /** 1: a rough, named "Rough" instead of a number; later versions are numbered without it. */

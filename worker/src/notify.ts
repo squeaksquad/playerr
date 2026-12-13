@@ -135,7 +135,7 @@ function commentsEmail(env: Env, rows: CommentLine[], approvals: TrackApprovalLi
 // ---- downloads --------------------------------------------------------------
 
 interface DownloadLine extends Numbered { album_id: string; album: string; track: string; version_number: number; label: string | null; scope: string; at: string; via: string | null; ip_hash: string | null }
-interface DeliverablesLine { album_id: string; album: string; label: string | null; at: string; ip_hash: string | null }
+interface DeliverablesLine { album_id: string; album: string; label: string | null; at: string; ip_hash: string | null; track: string | null }
 
 async function downloadsSince(db: D1Database, since: string, until: string): Promise<DownloadLine[]> {
   return (await db.prepare(
@@ -146,11 +146,12 @@ async function downloadsSince(db: D1Database, since: string, until: string): Pro
   ).bind(since, until).all<DownloadLine>()).results;
 }
 
-/** Opens of an album's deliverables link (through /s/:token/deliverables). */
+/** Opens of an album's deliverables link, or a track's (the event's version names it), through /s/:token/deliverables. */
 async function deliverablesSince(db: D1Database, since: string, until: string): Promise<DeliverablesLine[]> {
   return (await db.prepare(
-    `SELECT a.id AS album_id, a.title AS album, s.label, e.at, e.ip_hash
+    `SELECT a.id AS album_id, a.title AS album, s.label, e.at, e.ip_hash, t.title AS track
        FROM events e JOIN shares s ON s.id = e.share_id
+       LEFT JOIN versions v ON v.id = e.version_id LEFT JOIN tracks t ON t.id = v.track_id
        JOIN albums a ON a.id = CASE WHEN s.scope = 'album' THEN s.scope_id ELSE (SELECT album_id FROM tracks WHERE id = s.scope_id) END
       WHERE e.kind = 'deliverables' AND e.at > ? AND e.at <= ?
       ORDER BY a.title, e.at LIMIT 200`,
@@ -173,14 +174,15 @@ function downloadsEmail(env: Env, rows: DownloadLine[], opens: DeliverablesLine[
   for (const [id, title] of albums) {
     lines.push("", `${title}  ${albumUrl(env, id)}`);
     html += `<h3 style="margin:18px 0 6px;font-size:15px"><a href="${esc(albumUrl(env, id))}" style="color:#0f766e">${esc(title)}</a></h3><ul style="padding-left:18px;margin:0">`;
-    // Deliverables opens, one line per link.
-    const byLink = new Map<string, { count: number; ips: Set<string | null> }>();
+    // Deliverables opens, one line per link and track (or the album's).
+    const byLink = new Map<string, { label: string | null; track: string | null; count: number; ips: Set<string | null> }>();
     for (const o of opens.filter((o) => o.album_id === id)) {
-      const g = byLink.get(o.label ?? "") ?? { count: 0, ips: new Set() };
-      g.count++; g.ips.add(o.ip_hash); byLink.set(o.label ?? "", g);
+      const key = `${o.label ?? ""}|${o.track ?? ""}`;
+      const g = byLink.get(key) ?? { label: o.label, track: o.track, count: 0, ips: new Set() };
+      g.count++; g.ips.add(o.ip_hash); byLink.set(key, g);
     }
-    for (const [label, g] of byLink) {
-      const text = `Opened the deliverables link${times(g.count)} via “${label || "Untitled link"}”${networks(g.ips)}`;
+    for (const g of byLink.values()) {
+      const text = `Opened ${g.track ? `“${g.track}” deliverables` : "the album deliverables"}${times(g.count)} via “${g.label || "Untitled link"}”${networks(g.ips)}`;
       lines.push(`- ${text}`);
       html += `<li style="color:#0f766e"><strong>${esc(text)}</strong></li>`;
     }
@@ -242,32 +244,43 @@ export function parseCollaborators(raw: string | null | undefined): string[] {
 
 // ---- deliverables ready (to clients who asked) --------------------------------
 
-/** Once an album's deliverables are unlocked (a link is set and the album is approved), email
- *  each client who asked, once, with the share link they asked from. Requests from a link that
- *  has since been revoked or expired are closed without an email. Safe to call any time. */
+/** Email each client who asked, once, when what they asked for is unlocked, with the share
+ *  link they asked from. An album request waits for the album's link and approval; a track
+ *  request for the track's link and approval, or the album's (whichever comes first).
+ *  Requests from a link that has since been revoked, expired or lost downloads are closed
+ *  without an email. Safe to call any time. */
 export async function notifyDeliverables(env: Env, albumId: string): Promise<number> {
   const a = await env.DB.prepare("SELECT id, title, artist, deliverables_url, approved_at FROM albums WHERE id = ?").bind(albumId)
     .first<{ id: string; title: string; artist: string | null; deliverables_url: string | null; approved_at: string | null }>();
-  if (!a?.deliverables_url || !a.approved_at || !emailReady(env)) return 0;
+  if (!a || !emailReady(env)) return 0;
+  const albumOpen = !!a.deliverables_url && !!a.approved_at;
   const pending = (await env.DB.prepare(
-    `SELECT r.id, r.email, s.token_enc, s.revoked_at, s.expires_at, s.allow_download FROM deliverables_requests r JOIN shares s ON s.id = r.share_id
+    `SELECT r.id, r.email, r.track_id, t.title AS track, t.deliverables_url AS track_url, t.approved_at AS track_approved,
+            s.token_enc, s.revoked_at, s.expires_at, s.allow_download
+       FROM deliverables_requests r JOIN shares s ON s.id = r.share_id LEFT JOIN tracks t ON t.id = r.track_id
       WHERE r.album_id = ? AND r.notified_at IS NULL LIMIT 50`,
-  ).bind(a.id).all<{ id: number; email: string; token_enc: string | null; revoked_at: string | null; expires_at: string | null; allow_download: number }>()).results;
+  ).bind(a.id).all<{ id: number; email: string; track_id: string | null; track: string | null; track_url: string | null; track_approved: string | null;
+    token_enc: string | null; revoked_at: string | null; expires_at: string | null; allow_download: number }>()).results;
   let sent = 0;
   for (const r of pending) {
+    const trackOpen = !!r.track_id && !!r.track_url && !!r.track_approved;
+    if (!albumOpen && !trackOpen) continue;
     const live = !r.revoked_at && (!r.expires_at || Date.parse(r.expires_at) > Date.now()) && !!r.allow_download;
     const token = live && r.token_enc ? await decryptToken(env.SHARE_SECRET, r.token_enc) : null;
     let ok = true;
     if (live) {
       const url = token ? new URL(`/s/${token}`, env.PUBLIC_BASE_URL).toString() : null;
-      const name = `“${a.title}”${a.artist ? ` by ${a.artist}` : ""}`;
-      const lines = [`The deliverables for ${name} are ready.`, "", url ? `Open the album and tap “Download deliverables”: ${url}` : "Open the album link you were sent and tap “Download deliverables”.",
+      // A track's own link: name the track, and point at its card's button.
+      const forTrack = trackOpen && !!r.track;
+      const name = forTrack ? `“${r.track}” (from “${a.title}”${a.artist ? ` by ${a.artist}` : ""})` : `“${a.title}”${a.artist ? ` by ${a.artist}` : ""}`;
+      const where = forTrack ? `tap “Deliverables” on “${r.track}”` : "tap “Deliverables”";
+      const lines = [`The deliverables for ${name} are ready.`, "", url ? `Open the album and ${where}: ${url}` : `Open the album link you were sent and ${where}.`,
         "", "You're getting this because you asked to be emailed when they were ready. This is the only email you'll get about it."];
       const html = `<p>The deliverables for <strong>${esc(name)}</strong> are ready.</p>`
-        + (url ? `<p><a href="${esc(url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px">Open the album</a></p><p>Then tap “Download deliverables”.</p>`
-          : "<p>Open the album link you were sent and tap “Download deliverables”.</p>")
+        + (url ? `<p><a href="${esc(url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px">Open the album</a></p><p>Then ${esc(where)}.</p>`
+          : `<p>Open the album link you were sent and ${esc(where)}.</p>`)
         + `<p style="color:#6b7280;font-size:12px">You're getting this because you asked to be emailed when they were ready. This is the only email you'll get about it.</p>`;
-      ok = await send(env, r.email, `Deliverables ready: ${a.title}`, lines, html, true);
+      ok = await send(env, r.email, `Deliverables ready: ${forTrack ? r.track : a.title}`, lines, html, true);
       if (ok) sent++;
     }
     if (ok) await env.DB.prepare("UPDATE deliverables_requests SET notified_at = ? WHERE id = ?").bind(now(), r.id).run();
@@ -278,8 +291,9 @@ export async function notifyDeliverables(env: Env, albumId: string): Promise<num
 /** Cron safety net: albums with clients waiting whose deliverables are unlocked (a send that failed, say). */
 async function sweepDeliverables(env: Env): Promise<number> {
   const ids = (await env.DB.prepare(
-    `SELECT DISTINCT r.album_id FROM deliverables_requests r JOIN albums a ON a.id = r.album_id
-      WHERE r.notified_at IS NULL AND a.deliverables_url IS NOT NULL AND a.approved_at IS NOT NULL LIMIT 20`,
+    `SELECT DISTINCT r.album_id FROM deliverables_requests r JOIN albums a ON a.id = r.album_id LEFT JOIN tracks t ON t.id = r.track_id
+      WHERE r.notified_at IS NULL AND ((a.deliverables_url IS NOT NULL AND a.approved_at IS NOT NULL)
+        OR (t.deliverables_url IS NOT NULL AND t.approved_at IS NOT NULL)) LIMIT 20`,
   ).all<{ album_id: string }>()).results;
   let n = 0;
   for (const { album_id } of ids) n += await notifyDeliverables(env, album_id);

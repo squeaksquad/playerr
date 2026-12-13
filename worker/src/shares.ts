@@ -203,6 +203,18 @@ function deliverablesState(share: ShareRow, album: AlbumRow) {
   };
 }
 
+/** A track's own deliverables (not on a single, whose track is the album): its link on the
+ *  card once the track is approved; until it has one, "email me" on an approved track,
+ *  unless the album's deliverables are already open. */
+export function trackDeliverablesState(share: ShareRow, album: AlbumRow, t: TrackRow) {
+  const on = !!share.allow_download && !album.single && !!t.approved_at;
+  const albumOpen = !!album.approved_at && !!album.deliverables_url;
+  return {
+    deliverables_url: on && t.deliverables_url ? t.deliverables_url : null,
+    deliverables_pending: on && !t.deliverables_url && !albumOpen,
+  };
+}
+
 export async function manifest(env: Env, share: ShareRow) {
   let album: AlbumRow | null;
   let tracks: TrackRow[];
@@ -240,6 +252,7 @@ export async function manifest(env: Env, share: ShareRow) {
     tracks: tracks.map((t) => ({
       id: t.id, position: t.position, title: t.title,
       approval: t.approved_at ? { version_id: t.approved_version_id ?? null, approved_at: t.approved_at, approved_by: t.approved_by ?? null } : null,
+      ...(album ? trackDeliverablesState(share, album, t) : { deliverables_url: null, deliverables_pending: false }),
       versions: versions.filter((v) => v.track_id === t.id).map((v) => ({ ...publicVersion(v), comments: counts.get(v.id) ?? { total: 0, open: 0 } })),
     })),
   };
@@ -483,10 +496,19 @@ async function shareAlbum(env: Env, share: ShareRow): Promise<AlbumRow | null> {
 publicShare.get("/:token/deliverables", async (c) => {
   const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
   if (!r.ok) return c.json({ error: r.error }, r.status);
-  const album = await shareAlbum(c.env, r.share);
-  const url = album ? deliverablesState(r.share, album).deliverables_url : null;
+  const trackId = c.req.query("track");
+  let url: string | null = null, versionId: string | null = null;
+  if (trackId) {
+    // A track's own deliverables; the event carries the approved version, which names the track.
+    const found = await trackInScope(c.env, r.share, trackId);
+    url = found ? trackDeliverablesState(r.share, found.album, found.track).deliverables_url : null;
+    versionId = found?.track.approved_version_id ?? null;
+  } else {
+    const album = await shareAlbum(c.env, r.share);
+    url = album ? deliverablesState(r.share, album).deliverables_url : null;
+  }
   if (!url) return c.json({ error: "the deliverables aren't available on this link" }, 404);
-  c.executionCtx.waitUntil(logEvent(c.env, r.share, "deliverables", null, c.req.header("cf-connecting-ip")));
+  c.executionCtx.waitUntil(logEvent(c.env, r.share, "deliverables", versionId, c.req.header("cf-connecting-ip")));
   return new Response(null, { status: 302, headers: { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" } });
 });
 
@@ -510,27 +532,37 @@ publicShare.post("/:token/approve", async (c) => {
 });
 
 // "Email me when the deliverables are ready": any link that allows downloads, while the
-// album has no deliverables link. One email per address and album (notify.ts sends it once
-// the link is set and the album approved). At most 20 addresses waiting per album.
+// album has no deliverables link, or with `track_id`, for an approved track (not on a single)
+// with no link of its own while the album's deliverables aren't open. One waiting request per
+// address, album and track (notify.ts sends it once the link is set and unlocked; a track's
+// request is also answered by the album's link). At most 20 addresses waiting per album.
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 publicShare.post("/:token/deliverables-notify", async (c) => {
   const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
   if (!r.ok) return c.json({ error: r.error }, r.status);
   if (!r.share.allow_download) return c.json({ error: "this link has no downloads" }, 403);
-  const albumId = r.share.scope === "album" ? r.share.scope_id
-    : (await c.env.DB.prepare("SELECT album_id FROM tracks WHERE id = ?").bind(r.share.scope_id).first<{ album_id: string }>())?.album_id;
-  const album = albumId ? await c.env.DB.prepare("SELECT * FROM albums WHERE id = ?").bind(albumId).first<AlbumRow>() : null;
-  if (!album) return c.json({ error: "not found" }, 404);
-  if (album.deliverables_url) return c.json({ error: "the deliverables are already here" }, 409);
-  const body = await c.req.json<{ email?: string }>().catch(() => ({} as { email?: string }));
+  const body = await c.req.json<{ email?: string; track_id?: string }>().catch(() => ({} as { email?: string; track_id?: string }));
+  let album: AlbumRow | null, trackId: string | null = null;
+  if (body.track_id) {
+    const found = await trackInScope(c.env, r.share, body.track_id);
+    if (!found) return c.json({ error: "not found" }, 404);
+    if (!trackDeliverablesState(r.share, found.album, found.track).deliverables_pending)
+      return c.json({ error: found.track.deliverables_url || found.album.deliverables_url ? "the deliverables are already here" : "approve the track first" }, 409);
+    album = found.album; trackId = found.track.id;
+  } else {
+    album = await shareAlbum(c.env, r.share);
+    if (!album) return c.json({ error: "not found" }, 404);
+    if (album.deliverables_url) return c.json({ error: "the deliverables are already here" }, 409);
+  }
   const email = (body.email ?? "").trim().toLowerCase();
   if (email.length > 254 || !EMAIL_RE.test(email)) return c.json({ error: "enter a valid email address" }, 400);
   const waiting = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM deliverables_requests WHERE album_id = ? AND notified_at IS NULL").bind(album.id).first<{ n: number }>();
   if ((waiting?.n ?? 0) >= 20) return c.json({ error: "too many addresses are already waiting for this album" }, 429);
-  await c.env.DB.prepare(
-    `INSERT INTO deliverables_requests (album_id, share_id, email, created_at) VALUES (?,?,?,?)
-     ON CONFLICT(album_id, email) DO UPDATE SET share_id = excluded.share_id, notified_at = NULL`,
-  ).bind(album.id, r.share.id, email, now()).run();
+  // One row per address, album and track: asking again replaces it (and waits again).
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM deliverables_requests WHERE album_id = ? AND track_id IS ? AND email = ?").bind(album.id, trackId, email),
+    c.env.DB.prepare("INSERT INTO deliverables_requests (album_id, track_id, share_id, email, created_at) VALUES (?,?,?,?,?)").bind(album.id, trackId, r.share.id, email, now()),
+  ]);
   return c.json({ ok: true, email });
 });
 
@@ -562,8 +594,9 @@ async function trackInScope(env: Env, share: ShareRow, trackId: string) {
 
 const trackApproval = (t: TrackRow) => (t.approved_at ? { version_id: t.approved_version_id ?? null, approved_at: t.approved_at, approved_by: t.approved_by ?? null } : null);
 
-// The client approves one track at the version they're hearing. This is a note to the
-// engineer, not a gate: deliverables stay locked until the whole album is approved.
+// The client approves one track at the version they're hearing. It tells the engineer, and
+// unlocks the track's own deliverables link if it has one; the album's stay locked until
+// the whole album is approved.
 // Until then the client can approve a newer version instead, or take the approval back.
 publicShare.post("/:token/tracks/:trackId/approve", async (c) => {
   const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
@@ -583,6 +616,8 @@ publicShare.post("/:token/tracks/:trackId/approve", async (c) => {
   // A single: approving its track is approving the release.
   if (found.album.single && await approveAlbum(c.env, found.album.id, at, name, r.share.id))
     c.executionCtx.waitUntil(Promise.all([notifyApproval(c.env, found.album.id), notifyDeliverables(c.env, found.album.id)]));
+  // A track with its own deliverables link: anyone who asked for it can now be emailed.
+  else if (found.track.deliverables_url) c.executionCtx.waitUntil(notifyDeliverables(c.env, found.album.id));
   const fresh = await c.env.DB.prepare("SELECT * FROM tracks WHERE id = ?").bind(found.track.id).first<TrackRow>();
   return c.json({ approval: trackApproval(fresh!) });
 });

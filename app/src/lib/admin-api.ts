@@ -20,10 +20,12 @@ export interface Version {
   integrated_lufs: number | null; loudness_range: number | null; true_peak_dbtp: number | null; sample_peak_dbfs: number | null; pcm_md5: string; created_at: string; peaks: string | null;
 }
 export interface Track { id: string; album_id: string; position: number; title: string; created_at: string; versions: Version[];
-  approved_at?: string | null; approved_by?: string | null; approved_version_id?: string | null; approved_share_id?: string | null }
+  approved_at?: string | null; approved_by?: string | null; approved_version_id?: string | null; approved_share_id?: string | null;
+  /** The track's own deliverables (a single from the album), shown on its card once approved. */
+  deliverables_url?: string | null }
 export interface AlbumDetail extends Album { tracks: Track[];
-  /** Clients who asked to be emailed when the deliverables are ready. */
-  deliverables_requests?: { email: string; created_at: string; notified_at: string | null }[] }
+  /** Clients who asked to be emailed when the deliverables are ready (the album's, or with track_id one track's). */
+  deliverables_requests?: { email: string; created_at: string; notified_at: string | null; track_id?: string | null; track_title?: string | null }[] }
 export interface Share {
   id: string; scope: "album" | "track"; scope_id: string; label: string | null; allow_download: number; download_format: "original" | "flac" | "both";
   has_password: boolean; link_available: boolean; expires_at: string | null; revoked_at: string | null; created_at: string; token?: string; url?: string;
@@ -191,6 +193,7 @@ export const admin = {
   deleteAlbum: (id: string) => call<{ tracks_deleted: number; versions_deleted: number; files_deleted: number; links_revoked: number }>(`/albums/${id}`, { method: "DELETE" }),
   updateVersion: (id: string, body: { label?: string | null; rough?: boolean }) => call<{ id: string; label: string | null; rough: number }>(`/versions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   renameTrack: (id: string, title: string) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ title }) }),
+  setTrackDeliverables: (id: string, url: string | null) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ deliverables_url: url }) }),
   setTrackApproved: (id: string, approved: boolean, versionId?: string) => call<Track>(`/tracks/${id}`, { method: "PATCH", body: JSON.stringify({ approved, version_id: versionId }) }),
   reorder: (albumId: string, trackIds: string[]) => call<Track[]>(`/albums/${albumId}/order`, { method: "PUT", body: JSON.stringify({ track_ids: trackIds }) }),
   stackTrack: (id: string, onto: string) => call<{ track_id: string; versions: number }>(`/tracks/${id}/stack`, { method: "POST", body: JSON.stringify({ onto }) }),

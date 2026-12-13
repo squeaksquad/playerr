@@ -32,8 +32,13 @@ Open `http://localhost:5174/s/<token>` with a share token from the Worker
   Each track also has its own **Approve** toggle beside Download (any link,
   at the version shown; filled once approved, "Approve v3" when another
   version was approved; tap again to undo until the album is approved; an
-  icon button on upright phones). Track approvals don't unlock anything
-  (except on a **Single**: automatically an album with one track, or set
+  icon button on upright phones). A track can have its own deliverables link
+  (a single released from the album; "add deliverables link" in the track's
+  expanded row in Manage, tagged "deliverables" in the table): its card shows
+  **Deliverables** once that track is approved, and until the link is there an
+  approved track's card offers **Email me** for it (answered by the track's
+  link or the album's, whichever comes first). Otherwise track approvals
+  don't unlock anything (except on a **Single**: automatically an album with one track, or set
   either way with the checkbox in Manage, which has an "automatic" link back; there the track's approval
   is the album's and the page shows one **Approve** button): approving the
   album does, and it approves the tracks not yet approved at their newest

@@ -72,21 +72,25 @@
     if (!fresh || !player.manifest) return;
     if (player.manifest.album && fresh.album) Object.assign(player.manifest.album, fresh.album);
     player.manifest.can_approve_tracks = fresh.can_approve_tracks;
-    for (const t of player.manifest.tracks) t.approval = fresh.tracks.find((f) => f.id === t.id)?.approval ?? null;
+    for (const t of player.manifest.tracks) {
+      const f = fresh.tracks.find((x) => x.id === t.id);
+      t.approval = f?.approval ?? null; t.deliverables_url = f?.deliverables_url ?? null; t.deliverables_pending = f?.deliverables_pending ?? false;
+    }
   }
-  // Per-track approval (doesn't unlock deliverables): allowed until the album is approved.
+  // Per-track approval (unlocks the track's own deliverables, if any): allowed until the album is approved.
   const approvals = $derived(Object.fromEntries((player.manifest?.tracks ?? []).map((t) => [t.id, t.approval ?? null])));
   const trackApprovable = $derived(!!player.manifest?.can_approve_tracks);
   async function approveTrack(trackId: string, versionId: string, name: string) {
     const { approval } = await api.approveTrack(token, trackId, versionId, name, unlock);
     const t = player.manifest?.tracks.find((x) => x.id === trackId);
     if (t) t.approval = approval;
-    if (player.manifest?.album?.single) await refreshApprovals();
+    await refreshApprovals(); // a single's album approval, or this track's deliverables
   }
   async function unapproveTrack(trackId: string) {
     await api.unapproveTrack(token, trackId, unlock);
     const t = player.manifest?.tracks.find((x) => x.id === trackId);
     if (t) t.approval = null;
+    await refreshApprovals();
   }
 
   async function addComment(body: { author_name: string; body: string; position_samples?: number; parent_id?: string }) {
@@ -153,7 +157,7 @@
       <div class="left">
         <TrackList {player} {unlock} shareUrl={shareBase(token)} onapprove={approve} {approvals}
           onapprovetrack={trackApprovable ? approveTrack : undefined} onunapprovetrack={trackApprovable ? unapproveTrack : undefined}
-          onnotifydeliverables={async (email) => { await api.notifyDeliverables(token, email, unlock); }} />
+          onnotifydeliverables={async (email, trackId) => { await api.notifyDeliverables(token, email, unlock, trackId); }} />
       </div>
       <aside>
         {#if !player.offline}<Comments {comments} frame={player.frame} rate={player.rate} onseek={(f) => player.seek(f)} onadd={addComment} onresolve={resolveComment} ondelete={isAdmin ? deleteComment : undefined} />{/if}

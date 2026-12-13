@@ -39,8 +39,9 @@ export const api = {
     call<{ approval: TrackApproval | null }>(`${shareBase(token)}/tracks/${trackId}/approve`, { method: "POST", body: JSON.stringify({ name, version_id: versionId }), unlock }),
   unapproveTrack: (token: string, trackId: string, unlock?: string) =>
     call<{ approval: null }>(`${shareBase(token)}/tracks/${trackId}/approve`, { method: "DELETE", unlock }),
-  notifyDeliverables: (token: string, email: string, unlock?: string) =>
-    call<{ ok: true; email: string }>(`${shareBase(token)}/deliverables-notify`, { method: "POST", body: JSON.stringify({ email }), unlock }),
+  /** "Email me when ready": the album's deliverables, or with `trackId` one track's. */
+  notifyDeliverables: (token: string, email: string, unlock?: string, trackId?: string) =>
+    call<{ ok: true; email: string }>(`${shareBase(token)}/deliverables-notify`, { method: "POST", body: JSON.stringify({ email, track_id: trackId }), unlock }),
   approve: (token: string, name: string, unlock?: string) =>
     call<{ deliverables_url: string | null; approval: { approved_at: string | null; approved_by: string | null } | null; can_approve: boolean; deliverables_pending: boolean }>(
       `${shareBase(token)}/approve`, { method: "POST", body: JSON.stringify({ name }), unlock }),

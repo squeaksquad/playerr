@@ -97,7 +97,7 @@ binding, var or limit goes in both. `npm run check` typechecks.
 | DELETE | `/albums/:id/artwork` | remove the artwork |
 | GET | `/albums/:id/artwork` | the image, for the admin pages |
 | PUT | `/albums/:id/order` | `{track_ids}`: every track of the album in the new order |
-| PATCH | `/tracks/:id` | `{title}` rename; versions, comments and shares stay attached. Or `{approved, version_id?}`: mark the track approved by the admin (the given version, else the newest) or clear it |
+| PATCH | `/tracks/:id` | `{title}` rename; versions, comments and shares stay attached. Or `{approved, version_id?}`: mark the track approved by the admin (the given version, else the newest) or clear it. Or `{deliverables_url}` (migration 0024): the track's own deliverables link (https; empty clears it), for a single released from the album; shown on the track's card once the track is approved, and emails anyone waiting for it |
 | POST | `/albums/:id/tracks` | `{title, position?}` → track; same title in the album returns the existing track. A taken position inserts there and moves later tracks down one |
 | POST | `/tracks/:id/versions` | version record (see `VersionInput` in `src/api.ts`); both R2 objects must exist; same `original_sha256` returns the existing version |
 | POST | `/tracks/:id/stack` | `{onto}`: this track's versions become the newest versions of `onto` (same album, same sample rate, else 409); its row goes, positions close up, and links to just this track now open `onto`. Version ids, comments and play history don't change |
@@ -146,10 +146,10 @@ another version still uses the same keys.
 | GET | `/s/:token/audio/:versionId` | the FLAC, with full `Range` support (206, suffix ranges, 416). Token, revocation, expiry, password and scope are checked on **every** request |
 | GET | `/s/:token/download/:versionId?format=wav\|flac` | attachment named after the bounce (`.wav` / `.flac`), if the share allows downloads and offers that format. A share's `download_format` is `original` (meaning WAV), `flac` or `both`; `?format=original` is an old spelling of `wav`. WAV is rebuilt from the FLAC as it streams (no Range) |
 | POST | `/s/:token/approve` | `{name}`; album links that allow downloads (with or without a deliverables link yet). Records who approved and when (once; a repeat is a no-op) and returns `{deliverables_url, approval, can_approve}`. The manifest's `album` carries the same three fields. Approving the album also approves every track not yet approved, at its newest version |
-| POST | `/s/:token/deliverables-notify` | `{email}`: email me when the deliverables are ready (links that allow downloads, album has no deliverables link yet; 20 waiting addresses per album). The manifest's `album.deliverables_pending` says when to offer it |
-| POST, DELETE | `/s/:token/tracks/:trackId/approve` | per-track approval (migration 0015), from any link that can see the track: POST `{name, version_id}` records who approved which version; DELETE takes it back. Both 409 once the album is approved. Doesn't unlock deliverables. The manifest gives each track `approval: {version_id, approved_at, approved_by} | null` and a top-level `can_approve_tracks` |
+| POST | `/s/:token/deliverables-notify` | `{email, track_id?}`: email me when the deliverables are ready (links that allow downloads, album has no deliverables link yet; 20 waiting addresses per album). With `track_id` (migration 0024): one track's, allowed once the track is approved while it has no link of its own and the album's deliverables aren't open (409 otherwise); a track's request is answered by its own link or the album's, whichever unlocks first. One waiting request per address, album and track; asking again replaces it. The manifest's `album.deliverables_pending` and each track's `deliverables_pending` say when to offer it |
+| POST, DELETE | `/s/:token/tracks/:trackId/approve` | per-track approval (migration 0015), from any link that can see the track: POST `{name, version_id}` records who approved which version; DELETE takes it back. Both 409 once the album is approved. Unlocks the track's own deliverables link if it has one (not the album's). The manifest gives each track `approval: {version_id, approved_at, approved_by} | null`, `deliverables_url` (the track's own link, once approved on a link that allows downloads; never on a single) and `deliverables_pending`, and a top-level `can_approve_tracks` |
 | GET | `/s/:token/download-all?format=wav\|flac` | every track's newest version in one zip (stored, not compressed, so each file is byte-identical to its single download), with Content-Length; numbered in album order unless the filename already is. Same download checks as above; logs a download per file, with `via = 'zip'` |
-| GET | `/s/:token/deliverables` | the share page's “Deliverables” button: re-checks the link, logs a `deliverables` event and 302s to the album's deliverables URL (404 unless the link would show it: downloads allowed, album approved, link set) |
+| GET | `/s/:token/deliverables?track=` | the share page's “Deliverables” buttons: re-checks the link, logs a `deliverables` event and 302s to the album's deliverables URL, or with `track` that track's (the event's `version_id` is the approved version, which names the track). 404 unless the link would show it: downloads allowed, album (or track) approved, link set |
 | GET | `/s/:token/comments/:versionId` | comments on a version in scope |
 | POST | `/s/:token/comments/:versionId` | add a comment or a reply (replies inherit the parent's position; one level deep) |
 | POST | `/s/:token/comments/:versionId/:commentId/resolve` | `{resolved}` toggle |
@@ -218,7 +218,10 @@ Clients can ask to be emailed when the deliverables are ready (migration
 0016, `deliverables_requests`): any link that allows downloads, while the
 album has no deliverables link. The email goes once, from `notifyDeliverables`,
 when the album has a deliverables link and is approved (on approval, on
-saving the link, or on the next cron run as a fallback), with the share link
+saving the link, or on the next cron run as a fallback),
+or for a request about one track (migration 0024, `track_id`) when that
+track has its own link and is approved, or the album's deliverables open,
+whichever is first; with the share link
 the request came from (decrypted from `token_enc`). Requests from a link
 that has since been revoked, expired or lost downloads are closed silently.
 The approval email to admins says how many clients are waiting when there's

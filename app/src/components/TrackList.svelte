@@ -8,19 +8,21 @@
 
   // `unlock` is the password-share proof; a plain link can't send it as a header, so it goes in the query.
   // `shareUrl` (the share page passes it) enables the album zip.
-  // `deliverablesUrl`: the admin player passes the album's own link (it has no share manifest).
+  // `deliverablesUrl`: the admin player passes the album's own link (it has no share manifest),
+  // and `trackDeliverables` each track's own link, by track id.
   // `onapprove` (share page): approving the album unlocks the deliverables link.
   // Per-track approval: `approvals` by track id; `onapprovetrack`/`onunapprovetrack` given when
   // this viewer may change them (the share page until the album is approved; the admin always).
-  let { player, unlock, shareUrl, deliverablesUrl, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, albumApproval = null, onsetapproved }: {
-    player: Player; unlock?: string; shareUrl?: string; deliverablesUrl?: string | null; onapprove?: (name: string) => Promise<void>;
+  let { player, unlock, shareUrl, deliverablesUrl, trackDeliverables, onapprove, approvals = {}, onapprovetrack, onunapprovetrack, askName = true, onnotifydeliverables, albumApproval = null, onsetapproved }: {
+    player: Player; unlock?: string; shareUrl?: string; deliverablesUrl?: string | null; trackDeliverables?: Record<string, string | null | undefined>;
+    onapprove?: (name: string) => Promise<void>;
     approvals?: Record<string, TrackApproval | null | undefined>;
     onapprovetrack?: (trackId: string, versionId: string, name: string) => Promise<void>;
     onunapprovetrack?: (trackId: string) => Promise<void>;
     /** The admin approves as "you" without being asked for a name. */
     askName?: boolean;
-    /** Share page: "email me when the deliverables are ready" (no deliverables link yet). */
-    onnotifydeliverables?: (email: string) => Promise<void>;
+    /** Share page: "email me when the deliverables are ready" (the album's, or with a track id that track's). */
+    onnotifydeliverables?: (email: string, trackId?: string) => Promise<void>;
     /** Admin player: the album's approval (it has no share manifest), and marking or resetting it. */
     albumApproval?: { approved_at: string; approved_by: string | null } | null;
     onsetapproved?: (approved: boolean) => void;
@@ -40,6 +42,39 @@
       try { localStorage.setItem(notifyKey, notifiedAs); } catch { /* private mode */ }
     } catch (err) { notifyError = (err as Error).message; }
     finally { notifyBusy = false; }
+  }
+  // ---- a track's own deliverables (a single from the album) ----
+  const manifestTrack = (tid: string | null) => (tid ? player.manifest?.tracks.find((t) => t.id === tid) ?? null : null);
+  function trackDelivUrl(tid: string | null): string | null {
+    if (!tid || player.offline) return null;
+    return trackDeliverables ? trackDeliverables[tid] ?? null : manifestTrack(tid)?.deliverables_url ?? null;
+  }
+  // On a share page the button goes through the Worker (logs the open, then redirects); the admin's preview links straight.
+  const trackDelivHref = (tid: string, url: string) =>
+    shareUrl && !trackDeliverables ? `${shareUrl}/deliverables?track=${encodeURIComponent(tid)}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ""}` : url;
+  const trackPending = (tid: string | null) => !!onnotifydeliverables && !player.offline && !!manifestTrack(tid)?.deliverables_pending;
+  let trackNotifyFor = $state<string | null>(null), trackNotifyEmail = $state(""), trackNotifyBusy = $state(false), trackNotifyError = $state<string | null>(null);
+  let trackNotified = $state<Record<string, string>>({});
+  $effect(() => {
+    if (!album) return;
+    const out: Record<string, string> = {};
+    for (const t of player.manifest?.tracks ?? []) try { const v = localStorage.getItem(`${notifyKey}.${t.id}`); if (v) out[t.id] = v; } catch { /* private mode */ }
+    trackNotified = out;
+  });
+  function openTrackNotify(tid: string) {
+    trackNotifyEmail = trackNotified[tid] ?? notifiedAs ?? ""; trackNotifyError = null; trackNotifyFor = tid;
+  }
+  async function submitTrackNotify(e: SubmitEvent, tid: string) {
+    e.preventDefault();
+    if (!onnotifydeliverables || !trackNotifyEmail.trim()) return;
+    trackNotifyBusy = true; trackNotifyError = null;
+    try {
+      const email = trackNotifyEmail.trim();
+      await onnotifydeliverables(email, tid);
+      trackNotified = { ...trackNotified, [tid]: email }; trackNotifyFor = null;
+      try { localStorage.setItem(`${notifyKey}.${tid}`, email); } catch { /* private mode */ }
+    } catch (err) { trackNotifyError = (err as Error).message; }
+    finally { trackNotifyBusy = false; }
   }
   const trackIds = $derived(player.slots.map((s) => s.ids.map((id) => player.tracks[id]?.meta?.trackId).find(Boolean) ?? null));
   const approvedCount = $derived(trackIds.filter((id) => id && approvals[id]).length);
@@ -114,9 +149,8 @@
   const deliverables = $derived(player.offline ? null : deliverablesUrl ?? player.manifest?.album?.deliverables_url ?? null);
   // On a share page the button goes through the Worker, which logs the open and redirects; the admin's preview links straight.
   const deliverablesHref = $derived(deliverables && shareUrl && !deliverablesUrl ? `${shareUrl}/deliverables${unlock ? `?unlock=${encodeURIComponent(unlock)}` : ""}` : deliverables);
-  const deliverablesHost = $derived.by(() => {
-    try { return /(^|\.)dropbox\.com$/i.test(new URL(deliverables ?? "").hostname) ? " on Dropbox" : ""; } catch { return ""; }
-  });
+  const hostOf = (url: string | null) => { try { return /(^|\.)dropbox\.com$/i.test(new URL(url ?? "").hostname) ? " on Dropbox" : ""; } catch { return ""; } };
+  const deliverablesHost = $derived(hostOf(deliverables));
   // File-name titles (Song_Mix3_Master2) wrap at the underscores, not mid-word.
   const breakable = (t: string) => t.replace(/_/g, "_\u200B");
   const allUrl = $derived(canDownload && shareUrl && player.slots.length > 1 && !player.offline ? `${shareUrl}/download-all` : null);
@@ -195,7 +229,7 @@
       {@const apVersion = ap ? versions.find((v) => v.meta?.versionId === ap.version_id)?.meta : null}
       <!-- The card selects the track (current in the player, comments follow it); the number plays it. -->
       <li class:head={isHead} class:selected={isHead} class:okd={!!ap} role="button" tabindex="0" aria-label="Select {primary?.meta?.title ?? primary?.name}"
-        onclick={(e) => { if ((e.target as HTMLElement).closest("button, a, input, [role=radiogroup]")) return; if (!isHead) void player.jumpTo(i); }}
+        onclick={(e) => { if ((e.target as HTMLElement).closest("button, a, input, form, .tdeliv, [role=radiogroup]")) return; if (!isHead) void player.jumpTo(i); }}
         onkeydown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!isHead) void player.jumpTo(i); } }}>
         <button class="play" class:on={isHead && player.playing} aria-label={isHead && player.playing ? "Pause" : `Play ${primary?.meta?.title ?? primary?.name}`} title={isHead && player.playing ? "Pause" : "Play"}
           onclick={(e) => { e.stopPropagation(); if (isHead) player.toggle(); else void player.jumpTo(i).then(() => player.play()); }}>
@@ -213,7 +247,7 @@
               <!-- One toggle per track: approve the version shown; tap again to take it back (until the album is approved). -->
               <button class="btn small apv" class:on={apShown} class:other={!!ap && !apShown} disabled={!canTrackApprove || trackBusy === tid}
                 aria-pressed={apShown}
-                title={apShown ? `${apTitle}${onunapprovetrack && canTrackApprove ? ". Tap to undo" : ""}` : ap ? `${apTitle}. Tap to approve ${versionName(shown.meta)} instead` : "Approve this track: tells your engineer it's good to go. The deliverables unlock once the whole album is approved."}
+                title={apShown ? `${apTitle}${onunapprovetrack && canTrackApprove ? ". Tap to undo" : ""}` : ap ? `${apTitle}. Tap to approve ${versionName(shown.meta)} instead` : "Approve this track: tells your engineer it's good to go. The album's deliverables unlock once the whole album is approved."}
                 onclick={(e) => { e.stopPropagation(); if (apShown) void unapproveTrack(tid); else void approveTrack(tid, shown.meta!.versionId); }}>
                 <Icon name="check" size={15} /><span class="apvtext">{apShown ? "Approved" : ap ? `Approve ${versionName(shown.meta)}` : "Approve"}</span>
               </button>
@@ -238,6 +272,28 @@
               <span class="label single">1 version</span>
             {/if}
           </div>
+          {#if tid && ap}
+            {@const tUrl = trackDelivUrl(tid)}
+            {#if tUrl}
+              <div class="tdeliv"><a class="btn small primary" href={trackDelivHref(tid, tUrl)} target="_blank" rel="noopener noreferrer" title="Opens this track's deliverables in a new tab"><Icon name="download" size={15} /> Deliverables{hostOf(tUrl)}</a></div>
+            {:else if trackPending(tid)}
+              <div class="tdeliv">
+                {#if trackNotifyFor === tid}
+                  <form class="notifyform" onsubmit={(e) => submitTrackNotify(e, tid)}>
+                    <input type="email" bind:value={trackNotifyEmail} placeholder="you@example.com" aria-label="Your email" autocomplete="email" maxlength="254" required />
+                    <button class="btn small primary" type="submit" disabled={trackNotifyBusy || !trackNotifyEmail.trim()}>{trackNotifyBusy ? "Saving…" : "Notify me"}</button>
+                    <button class="btn small" type="button" onclick={() => (trackNotifyFor = null)}>Not now</button>
+                  </form>
+                  {#if trackNotifyError}<p class="err">{trackNotifyError}</p>{/if}
+                {:else if trackNotified[tid]}
+                  <span class="muted">This track's deliverables are coming. We'll email {trackNotified[tid]}. <button class="small-link underline" onclick={() => openTrackNotify(tid)}>change</button></span>
+                {:else}
+                  <span class="muted">This track's deliverables aren't up yet.</span>
+                  <button class="btn small mailbtn" onclick={() => openTrackNotify(tid)}><Icon name="mail" size={15} /> Email me</button>
+                {/if}
+              </div>
+            {/if}
+          {/if}
           {#if namingFor && namingFor.trackId === tid}
             <form class="namerow" onsubmit={(e) => { e.preventDefault(); if (trackName.trim() && namingFor) void approveTrack(namingFor.trackId, namingFor.versionId, trackName.trim()); }} onclick={(e) => e.stopPropagation()}>
               <input bind:value={trackName} placeholder="Your name" aria-label="Your name" maxlength="80" required />
@@ -263,6 +319,8 @@
 </section>
 
 <style>
+  .tdeliv { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; }
+  .tdeliv .notifyform { flex: 1 1 100%; }
   .approve { padding: 14px 16px; margin: 0 0 12px; display: grid; gap: 10px; }
   .approve p { margin: 0; font-size: 14px; line-height: 1.5; }
   .approve .row { display: flex; gap: 8px; flex-wrap: wrap; }

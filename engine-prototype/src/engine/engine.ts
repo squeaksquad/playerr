@@ -100,9 +100,13 @@ export interface ShareManifest {
     single?: boolean } | null;
   /** The client may approve (or take back) single tracks: until the album is approved. */
   can_approve_tracks?: boolean;
-  tracks: { id: string; position: number; title: string; versions: ShareVersion[]; approval?: TrackApproval | null }[];
+  tracks: { id: string; position: number; title: string; versions: ShareVersion[]; approval?: TrackApproval | null;
+    /** The track's own deliverables (not on a single), once the track is approved on a link that allows downloads. */
+    deliverables_url?: string | null;
+    /** Approved, no link of its own yet, album deliverables not open: the card offers "email me". */
+    deliverables_pending?: boolean }[];
 }
-/** A track approved at one version; doesn't unlock deliverables (approving the album does). */
+/** A track approved at one version; unlocks the track's own deliverables link, if it has one (the album's need the album approved). */
 export interface TrackApproval { version_id: string | null; approved_at: string; approved_by: string | null }
 
 export type LoopMode = "off" | "album" | "track";
