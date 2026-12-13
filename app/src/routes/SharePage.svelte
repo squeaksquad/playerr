@@ -141,7 +141,7 @@
   onMount(() => { void load(); });
   // Leaving the page (back/forward inside the app) must stop the audio, or it
   // plays on with no controls attached to it.
-  onDestroy(() => player.destroy());
+  onDestroy(() => { player.destroy(); document.title = "Playerr"; }); // the tab named the album; not once it's gone
 </script>
 
 <svelte:window onkeydown={(e) => player.handleKey(e)} />

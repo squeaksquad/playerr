@@ -32,6 +32,9 @@
   }
   const playingVersionId = $derived(player.playing ? player.versionId : null);
   onDestroy(() => player.destroy());
+  // The browser tab shows the album (and the favicon, the logo), not just "Playerr"; back to that on leaving.
+  $effect(() => { document.title = album ? `${album.title}${album.artist ? ` by ${album.artist}` : ""} · Playerr` : "Playerr"; });
+  onDestroy(() => (document.title = "Playerr"));
 
   // ---- view: Manage (tables, uploads, links) or Player (the share page's player on the same preview) ----
   // Switching doesn't touch playback. The choice rides in the URL hash, so a reload keeps it.
