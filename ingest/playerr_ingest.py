@@ -72,7 +72,7 @@ def sha256_of(path: Path) -> str:
 # A last word like "BDMaster2", "Mix3" or "JDMix12" numbers the bounce; the player numbers versions
 # itself (v1, v2), so the title drops that number and the next bounce of the song finds the same track.
 # Keep in step with stripBounceNumber in worker/src/api.ts.
-BOUNCE_NUMBER = re.compile(r"(?i)(\b[a-z]*(?:mix|master|mstr))\d+\s*$")
+BOUNCE_NUMBER = re.compile(r"(?i)((?<![a-z0-9])[a-z]*(?:mix|master|mstr))\d+\s*$")  # "_" or a space before it
 
 
 def strip_bounce_number(title: str) -> str:

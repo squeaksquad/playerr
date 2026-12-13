@@ -424,7 +424,7 @@ async function trackVersions(db: D1Database, trackId: string): Promise<VersionRo
  * strip_bounce_number in ingest/playerr_ingest.py.
  */
 export function stripBounceNumber(title: string): string {
-  return title.trim().replace(/(\b[a-z]*(?:mix|master|mstr))\d+\s*$/i, "$1");
+  return title.trim().replace(/((?<![a-z0-9])[a-z]*(?:mix|master|mstr))\d+\s*$/i, "$1");
 }
 
 /** A track title from a bounce's filename, the way ingest makes one: "03 - Song_Name_Master2.wav" → "Song Name Master". */
