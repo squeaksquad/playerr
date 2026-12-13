@@ -68,6 +68,7 @@ export class Player {
         }
         if (trackChanged) this.announce();
         if (playingChanged) mediaPlaying(ev.playing);
+        if (ev.playing) this.reportPlay(playingChanged);
         setPosition(this.frame / this.rate, this.duration / this.rate);
       },
       onLog: (m) => this.addLog(m),
@@ -109,7 +110,27 @@ export class Player {
     return a ? { title: a.title, artist: a.artist } : this.adminAlbum;
   }
 
+  // ---- plays, for the admin's Activity view ----
+  // The server can't tell a play from its requests (every version of a track loads at once, and the
+  // next track is saved ahead), so a share page says when one starts. A listen is one track from its
+  // start or from moving to it; each version heard in it is reported once, the first as the play and
+  // any switched to after it (A/B) as `switched`. The admin preview has no share and reports nothing.
+  private share: { token: string; unlock?: string } | null = null;
+  private listen: { slot: number; heard: Set<string> } | null = null;
+  private reportPlay(started: boolean) {
+    const vid = this.versionId;
+    if (!this.share || this.offline || !vid) return;
+    if (!this.listen || this.listen.slot !== this.headSlot || (started && this.frame < this.rate)) this.listen = { slot: this.headSlot, heard: new Set() };
+    if (this.listen.heard.has(vid)) return;
+    const switched = this.listen.heard.size > 0;
+    this.listen.heard.add(vid);
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (this.share.unlock) headers["x-playerr-unlock"] = this.share.unlock;
+    void fetch(`${shareBase(this.share.token)}/play`, { method: "POST", headers, body: JSON.stringify({ version_id: vid, switched }) }).catch(() => {});
+  }
+
   async load(token: string, unlock?: string) { // artwork needs no unlock: it's what the link's preview shows anyway
+    this.share = { token, unlock }; this.listen = null;
     this.manifest = await this.engine.loadShare(shareBase(token), unlock);
     this.offline = this.engine.openedOffline;
     const album = this.manifest?.album;

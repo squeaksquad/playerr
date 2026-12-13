@@ -44,6 +44,19 @@ export interface IngestJob { id: string; album_id: string; key: string; filename
 export interface ShareEvent { kind: "open" | "play" | "download" | "deliverables"; version_id: string | null; ip_hash: string | null; at: string;
   /** "zip": a file sent in a Download all zip. */
   via?: "zip" | null }
+/** GET /albums/:id/activity: the album's links (collaborators' players too), its labeled deliverables links, and their events, newest first. */
+export interface ActivityEvent { share_id: string; kind: "open" | "play" | "download" | "deliverables"; version_id: string | null; ip_hash: string | null; at: string;
+  /** "zip": sent in a Download all zip; "link:<id>": a labeled deliverables link. */
+  via: string | null;
+  /** Cloudflare's guess at where the request came from (null before migration 0028, or unknown). */
+  country: string | null; region: string | null; city: string | null; device: string | null }
+export interface AlbumActivity {
+  shares: { id: string; scope: "album" | "track"; scope_id: string; label: string | null; revoked_at: string | null; created_at: string; collaborator_id: string | null; collaborator: string | null }[];
+  links: { id: string; track_id: string | null; label: string }[];
+  events: ActivityEvent[];
+  /** Only the newest events came back. */
+  truncated: boolean;
+}
 
 export class AdminAuthError extends Error {}
 
@@ -227,6 +240,7 @@ export const admin = {
   shareLink: async (id: string) => (await call<{ url: string }>(`/shares/${id}/link`)).url,
   revokeShare: (id: string) => call<{ ok: true }>(`/shares/${id}/revoke`, { method: "POST" }),
   events: (shareId: string) => call<ShareEvent[]>(`/shares/${shareId}/events`),
+  activity: (albumId: string) => call<AlbumActivity>(`/albums/${albumId}/activity`),
   carryForward: (versionId: string) => call<{ from_version: number; to_version: number; copied: number; skipped: number }>(`/versions/${versionId}/carry-forward`, { method: "POST", body: JSON.stringify({}) }),
   startIngest: (body: { album_id: string; key: string; filename: string; label?: string; rough?: boolean }) => call<IngestJob>("/ingest", { method: "POST", body: JSON.stringify(body) }),
   retryIngest: (id: string) => call<IngestJob>(`/ingest/${id}/retry`, { method: "POST" }),

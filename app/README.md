@@ -213,6 +213,22 @@ uses the share page's columns and components: the album's approval is in
 the tracks' status strip (with reset / mark approved), and On this device
 sits under the comments.
 
+**Activity** (third in that switch, `#activity`; `routes/admin/AdminActivity.svelte`)
+counts what people did through the album's links, from
+`GET /api/albums/:id/activity`, for 7, 30 or 90 days or all time: people
+(distinct hashed addresses), opens, plays, downloads (and how many came in
+zips), deliverables clicks and the last activity; plays, people and
+downloads per track with plays per version; clicks per deliverables button;
+each link's counts (collaborators' players named by who they are); area by
+city or country and device; and a recent-events list. The share page reports
+plays itself (`Player.reportPlay`, `POST /s/:token/play`), because the
+requests can't show them: every version of a track loads at once and the next
+track is saved ahead. A play is a track started from its top or moved to; a
+version switched to in the same listen is reported once, as a switch. Offline
+plays and the admin's previews aren't reported. Older plays, logged per audio
+request, are left out of the counts. Area and device exist only for events
+since migration 0028.
+
 **Version labels.** "Label the next files you drop" (above the drop zone)
 tags the versions those uploads create. An uploaded version's label is
 edited in place: click beside its number in the tracks table (the newest

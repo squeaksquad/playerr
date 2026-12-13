@@ -826,6 +826,25 @@ api.get("/shares/:id/events", async (c) => {
   return c.json(results);
 });
 
+/** The album's Activity view: every link to it or one of its tracks (collaborators' players included,
+ *  named by who they are), its deliverables links, and their events, newest first. The app counts them. */
+const ACTIVITY_LIMIT = 20000;
+api.get("/albums/:id/activity", async (c) => {
+  const album = await c.env.DB.prepare("SELECT id FROM albums WHERE id = ?").bind(c.req.param("id")).first<{ id: string }>();
+  if (!album) return c.json({ error: "not found" }, 404);
+  const db = c.env.DB;
+  const inAlbum = "(s.scope = 'album' AND s.scope_id = ?1) OR (s.scope = 'track' AND s.scope_id IN (SELECT id FROM tracks WHERE album_id = ?1))";
+  const [shares, links, events] = await Promise.all([
+    db.prepare(`SELECT s.id, s.scope, s.scope_id, s.label, s.revoked_at, s.created_at, s.collaborator_id,
+                       COALESCE(co.name, co.email) AS collaborator
+                  FROM shares s LEFT JOIN collaborators co ON co.id = s.collaborator_id WHERE ${inAlbum} ORDER BY s.created_at`).bind(album.id).all(),
+    db.prepare("SELECT id, track_id, label FROM deliverable_links WHERE album_id = ?").bind(album.id).all(),
+    db.prepare(`SELECT e.share_id, e.kind, e.version_id, e.ip_hash, e.at, e.via, e.country, e.region, e.city, e.device
+                  FROM events e JOIN shares s ON s.id = e.share_id WHERE ${inAlbum} ORDER BY e.at DESC LIMIT ${ACTIVITY_LIMIT}`).bind(album.id).all(),
+  ]);
+  return c.json({ shares: shares.results, links: links.results, events: events.results, truncated: events.results.length === ACTIVITY_LIMIT });
+});
+
 // ---- comments (admin) ------------------------------------------------------
 
 async function getVersion(db: D1Database, id: string) {

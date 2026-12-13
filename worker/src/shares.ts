@@ -168,11 +168,26 @@ export async function shareCard(env: Env, token: string): Promise<{ title: strin
   return { title: newest ? `${name} · ${newest.tag}` : name, description: fullDescription, artwork };
 }
 
-/** `via`: "zip" for a file sent inside a Download all zip (migration 0023), "link:<id>" for a collaborator's deliverables link. */
-export async function logEvent(env: Env, share: ShareRow, kind: "open" | "play" | "download" | "deliverables", versionId: string | null, ip: string | undefined, via: "zip" | `link:${string}` | null = null) {
+/** "iPhone · Safari": the device and browser a user agent names, roughly; null when it names neither. */
+export function deviceOf(ua: string | undefined): string | null {
+  if (!ua) return null;
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /CrOS/.test(ua) ? "ChromeOS"
+    : /Macintosh|Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : null;
+  const browser = /Edg(e|A|iOS)?\//.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /OPR\/|Opera/.test(ua) ? "Opera"
+    : /Chrome|CriOS/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : null;
+  return os && browser ? `${os} · ${browser}` : os ?? browser;
+}
+
+/** `via`: "zip" for a file sent inside a Download all zip (migration 0023), "link:<id>" for a collaborator's deliverables link,
+ *  on a play (reported by the share page, POST /play) "start" for the track's first version heard and "ab" for one switched to
+ *  after it. Plays with no `via` are older ones, logged per audio request, which overcounts.
+ *  The IP is kept only as a salted hash (for counting listeners); the area is Cloudflare's guess at country, region and city (0028). */
+export async function logEvent(env: Env, share: ShareRow, kind: "open" | "play" | "download" | "deliverables", versionId: string | null, req: Request, via: "zip" | "start" | "ab" | `link:${string}` | null = null) {
+  const ip = req.headers.get("cf-connecting-ip");
   const ipHash = ip ? (await sha256Hex(`${ip}:${env.SHARE_SECRET}`)).slice(0, 32) : null;
-  await env.DB.prepare("INSERT INTO events (share_id, kind, version_id, ip_hash, at, via) VALUES (?,?,?,?,?,?)")
-    .bind(share.id, kind, versionId, ipHash, now(), via).run();
+  const cf = (req.cf ?? {}) as { country?: string; region?: string; city?: string };
+  await env.DB.prepare("INSERT INTO events (share_id, kind, version_id, ip_hash, at, via, country, region, city, device) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .bind(share.id, kind, versionId, ipHash, now(), via, cf.country ?? null, cf.region ?? null, cf.city ?? null, deviceOf(req.headers.get("user-agent") ?? undefined)).run();
 }
 
 // ---- public manifest ----
@@ -349,7 +364,7 @@ publicShare.get("/:token/manifest", async (c) => {
   if (!r.ok) return c.json({ error: r.error, needs_password: r.status === 401 }, r.status);
   const m = await manifest(c.env, r.share);
   if (!m) return c.json({ error: "not found" }, 404);
-  c.executionCtx.waitUntil(logEvent(c.env, r.share, "open", null, c.req.header("cf-connecting-ip")));
+  c.executionCtx.waitUntil(logEvent(c.env, r.share, "open", null, c.req.raw));
   return c.json(m);
 });
 
@@ -385,9 +400,21 @@ publicShare.get("/:token/audio/:versionId", async (c) => {
   if (!v) return c.json({ error: "not found" }, 404);
   const rangeHeader = c.req.header("range");
   const headOnly = c.req.method === "HEAD"; // Hono routes HEAD here; answer with headers only
-  // Count a play once per stream start, not per Range chunk or size probe.
-  if (!headOnly && (!rangeHeader || /^bytes=0-/.test(rangeHeader))) c.executionCtx.waitUntil(logEvent(c.env, r.share, "play", v.id, c.req.header("cf-connecting-ip")));
+  // No play is logged here: the player opens every version of a track at once (for A/B) and saves the
+  // next track ahead, so requests say nothing about listening. The share page reports plays (POST /play).
   return streamObject(c.env, v.flac_key, rangeHeader, "audio/flac", {}, headOnly);
+});
+
+/** The share page started playing a version: the first version heard of a track it moved to, or
+ *  `{switched: true}` another version of that track the listener switched to (A/B), once each. */
+publicShare.post("/:token/play", async (c) => {
+  const r = await resolveShare(c.env, c.req.param("token"), unlockOf(c));
+  if (!r.ok) return c.json({ error: r.error }, r.status);
+  const body = await c.req.json<{ version_id?: string; switched?: boolean }>().catch(() => ({} as { version_id?: string; switched?: boolean }));
+  const v = body.version_id ? await versionInScope(c.env, r.share, body.version_id) : null;
+  if (!v) return c.json({ error: "not found" }, 404);
+  c.executionCtx.waitUntil(logEvent(c.env, r.share, "play", v.id, c.req.raw, body.switched ? "ab" : "start"));
+  return c.body(null, 204);
 });
 
 publicShare.get("/:token/download/:versionId", async (c) => {
@@ -400,7 +427,7 @@ publicShare.get("/:token/download/:versionId", async (c) => {
   if (!format) return c.json({ error: `this link offers ${offered(r.share).join(" and ")} only` }, 403);
   const rangeHeader = c.req.header("range");
   const headOnly = c.req.method === "HEAD";
-  if (!headOnly && (!rangeHeader || /^bytes=0-/.test(rangeHeader))) c.executionCtx.waitUntil(logEvent(c.env, r.share, "download", v.id, c.req.header("cf-connecting-ip")));
+  if (!headOnly && (!rangeHeader || /^bytes=0-/.test(rangeHeader))) c.executionCtx.waitUntil(logEvent(c.env, r.share, "download", v.id, c.req.raw));
   const filename = downloadName(v, format);
   const safe = filename.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'");
   const disposition = { "content-disposition": `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(filename)}` };
@@ -481,8 +508,8 @@ publicShare.get("/:token/download-all", async (c) => {
       yield { input: obj.body, name: e.name, size: e.size, lastModified: e.lastModified };
     }
   }
-  const ip = c.req.header("cf-connecting-ip");
-  if (c.req.method !== "HEAD") c.executionCtx.waitUntil(Promise.all(entries.map((e) => logEvent(env, r.share, "download", e.v.id, ip, "zip"))));
+  const req = c.req.raw;
+  if (c.req.method !== "HEAD") c.executionCtx.waitUntil(Promise.all(entries.map((e) => logEvent(env, r.share, "download", e.v.id, req, "zip"))));
   const title = [m.album?.artist, m.album?.title ?? "Playerr"].filter(Boolean).join(" - ") + (r.share.scope === "track" ? ` - ${m.tracks[0]?.title ?? "track"}` : "");
   const filename = `${title}.zip`.replace(/[\/\\]/g, "_");
   const safe = filename.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'");
@@ -526,7 +553,7 @@ publicShare.get("/:token/deliverables", async (c) => {
         versionId = found?.track.approved_version_id ?? null;
       }
     }
-    if (url) { c.executionCtx.waitUntil(logEvent(c.env, r.share, "deliverables", versionId, c.req.header("cf-connecting-ip"), `link:${l!.id}`)); return new Response(null, { status: 302, headers: { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" } }); }
+    if (url) { c.executionCtx.waitUntil(logEvent(c.env, r.share, "deliverables", versionId, c.req.raw, `link:${l!.id}`)); return new Response(null, { status: 302, headers: { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" } }); }
     return c.json({ error: "the deliverables aren't available on this link" }, 404);
   } else if (trackId) {
     // A track's own deliverables; the event carries the approved version, which names the track.
@@ -538,7 +565,7 @@ publicShare.get("/:token/deliverables", async (c) => {
     url = album ? deliverablesState(r.share, album).deliverables_url : null;
   }
   if (!url) return c.json({ error: "the deliverables aren't available on this link" }, 404);
-  c.executionCtx.waitUntil(logEvent(c.env, r.share, "deliverables", versionId, c.req.header("cf-connecting-ip")));
+  c.executionCtx.waitUntil(logEvent(c.env, r.share, "deliverables", versionId, c.req.raw));
   return new Response(null, { status: 302, headers: { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" } });
 });
 

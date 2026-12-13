@@ -7,6 +7,7 @@
   import TrackList from "../../components/TrackList.svelte";
   import Comments from "../../components/Comments.svelte";
   import SavedOnDevice from "../../components/SavedOnDevice.svelte";
+  import AdminActivity from "./AdminActivity.svelte";
   import type { Comment } from "../../lib/api.ts";
   import { Player } from "../../lib/player.svelte.ts";
   import { versionTags } from "$engine/engine.ts";
@@ -38,12 +39,14 @@
   $effect(() => { document.title = album ? `${album.title}${album.artist ? ` by ${album.artist}` : ""} · Playerr` : "Playerr"; });
   onDestroy(() => (document.title = "Playerr"));
 
-  // ---- view: Manage (tables, uploads, links) or Player (the share page's player on the same preview) ----
-  // Switching doesn't touch playback. The choice rides in the URL hash, so a reload keeps it.
-  let view = $state<"manage" | "player">(location.hash === "#player" ? "player" : "manage");
-  function setView(v: "manage" | "player") {
+  // ---- view: Manage (tables, uploads, links), Player (the share page's player on the same preview)
+  // or Activity (what clients did through the links). Switching doesn't touch playback. The choice
+  // rides in the URL hash, so a reload keeps it.
+  type View = "manage" | "player" | "activity";
+  let view = $state<View>(location.hash === "#player" ? "player" : location.hash === "#activity" ? "activity" : "manage");
+  function setView(v: View) {
     view = v;
-    history.replaceState(history.state, "", `${location.pathname}${location.search}${v === "player" ? "#player" : ""}`);
+    history.replaceState(history.state, "", `${location.pathname}${location.search}${v === "manage" ? "" : `#${v}`}`);
   }
   // Comments on the version in the player, while the player view is open.
   let comments = $state<Comment[]>([]);
@@ -542,6 +545,7 @@
         <div class="viewswitch" role="radiogroup" aria-label="View">
           <button role="radio" aria-checked={view === "manage"} class:on={view === "manage"} onclick={() => setView("manage")}>Manage</button>
           <button role="radio" aria-checked={view === "player"} class:on={view === "player"} onclick={() => setView("player")}>Player</button>
+          <button role="radio" aria-checked={view === "activity"} class:on={view === "activity"} onclick={() => setView("activity")}>Activity</button>
         </div>
         <button class="btn small" aria-expanded={sharePanel} onclick={() => (sharePanel = !sharePanel)}><Icon name="share" size={14} /> Share</button>
         {#if !editingAlbum}
@@ -614,6 +618,8 @@
           <SavedOnDevice {player} />
         </aside>
       </div>
+    {:else if view === "activity"}
+      <AdminActivity {album} />
     {:else}
     <section>
       <div class="sect"><span class="eyebrow">Tracks</span><span class="hint wide">Newest version shown. Drag a track by ⋮⋮ between rows to reorder, or onto another track to stack it as that track's newest version. Click next to a version number to label it ("Prod"). Expand a row for every version, to label, unstack or delete. Click a title to rename.</span><span class="hint narrow fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>Tap a title to rename; arrows reorder; › shows every version, stacking and delete.</span></div>
