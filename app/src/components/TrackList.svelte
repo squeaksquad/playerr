@@ -463,6 +463,11 @@
     .dltext, .apvtext { display: none; }
     .dl { padding: 7px 10px; }
     .apvshort { display: inline; }
+    /* The title gets the whole first line (it wrapped three ways beside the length and buttons);
+       length, version tag, Approve and Download go on the line under it, the buttons at the right. */
+    .top { flex-wrap: wrap; row-gap: 2px; }
+    .title { flex: 1 1 100%; }
+    .dur { margin-right: auto; }
     .apv { gap: 4px; padding: 4px 10px 4px 8px; font-size: 12.5px; font-weight: 500; border-radius: 999px; }
     .apv:not(.on) { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
     .apv.on { border-color: transparent; }
