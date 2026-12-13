@@ -138,13 +138,13 @@
   .sheet.dragging { transition: none; }
   /* The version switch adds a row: tighten the spacing rather than shrink the artwork. */
   .sheet.stacked { row-gap: 10px; }
-  .sheet.stacked .top { margin-bottom: -6px; }
+  .sheet.stacked .top { margin-bottom: -10px; }
   .sheet > * { position: relative; width: min(100%, 520px); }
   .glow { position: absolute; z-index: -1; inset: -10%; width: auto; background-size: cover; background-position: center; filter: blur(60px) saturate(1.3); opacity: .35; pointer-events: none; }
   /* With comments open: title (and small artwork) under the top bar, comments below it. */
   .top { order: -2; }
   .sheet.comments .info { order: -1; }
-  .top { display: flex; align-items: center; justify-content: space-between; }
+  .top { display: flex; align-items: center; justify-content: space-between; margin-bottom: -8px; }
   .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line-strong); }
   .spacer { width: 44px; }
   .icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); }
@@ -176,7 +176,7 @@
     /* Art on the left; controls on the right, centred by the 1fr rows around them. */
     .sheet { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr repeat(6, auto) 1fr; column-gap: 28px; row-gap: 10px; }
     .sheet > * { width: auto; grid-column: 2; }
-    .top { grid-row: 2; margin-left: -10px; justify-content: flex-start; }
+    .top, .sheet.stacked .top { grid-row: 2; margin-left: -10px; margin-bottom: 0; justify-content: flex-start; }
     .grab, .spacer { display: none; }
     .info, .sheet.comments .info { grid-row: 3; }
     .scrub { grid-row: 4; }
