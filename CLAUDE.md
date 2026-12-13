@@ -99,12 +99,15 @@ folder you touched, and for engine changes the matching `scripts/test-*.mjs`.
   secrets files live only on each machine plus a copy in the owner's password
   manager app, which is the source of truth (ask the user which app and item
   if you don't know; compare by hash, never print values). When one of them
-  changes, update that copy in the same change. Before a deploy, on a new
-  machine, or when the file is missing or lacks a setting the template has,
-  compare the local file with the saved copy and with `wrangler.example.jsonc`
-  (`npm run check:config` in `worker/` does the template half, and runs before
-  `npm run deploy`). If they disagree, don't guess and don't deploy: say what
-  differs, work out which is newer, and agree the way forward with the user.
+  changes, update that copy in the same change, then run `npm run
+  config:saved` in `worker/`. `npm run check:config` (run before `npm run
+  deploy`) compares the file with `wrangler.example.jsonc` and with the
+  fingerprint `config:saved` recorded; when it says the file is unchanged,
+  don't open the password manager (each read asks the owner for a fingerprint,
+  often away from the laptop). Compare with the saved copy only when it reports
+  a change or no record, on a new machine, or when the file is missing. If
+  they disagree, don't guess and don't deploy: say what differs, work out
+  which is newer, and agree the way forward with the user.
 - Don't commit client audio or client names. Fixtures are generated tones;
   make new ones with ffmpeg.
 

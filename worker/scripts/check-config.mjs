@@ -4,8 +4,23 @@
 // this compares it with wrangler.example.jsonc and refuses to deploy when a
 // setting the template has is missing, or a placeholder was never filled in.
 //
+// It also remembers the file's SHA-256 from the last time you confirmed it
+// matches the copy in your password manager (`npm run config:saved`, kept in
+// the gitignored .saved-copy.sha256), and says whether it has changed since,
+// so a deploy from an unchanged file needs no trip to the password manager.
+//
 //   node scripts/check-config.mjs [config] [template]
-import { readFileSync, existsSync } from "node:fs";
+//   node scripts/check-config.mjs --saved      (record the current file as saved)
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+
+const SAVED = ".saved-copy.sha256";
+const sha = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
+if (process.argv[2] === "--saved") {
+  writeFileSync(SAVED, sha("wrangler.jsonc") + "\n");
+  console.log(`✓ recorded wrangler.jsonc as matching your saved copy (${SAVED})`);
+  process.exit(0);
+}
 
 const [config = "wrangler.jsonc", template = "wrangler.example.jsonc"] = process.argv.slice(2);
 
@@ -58,3 +73,15 @@ if (/example\.com/.test(raw)) problems.push("it still has example.com placeholde
 if (/"database_id":"0{8}-0{4}-0{4}-0{4}-0{12}"/.test(raw)) problems.push("d1_databases database_id is still the placeholder");
 if (problems.length) fail(problems);
 console.log(`✓ ${config} has every setting in ${template}`);
+
+if (config === "wrangler.jsonc") {
+  const recorded = existsSync(SAVED) ? readFileSync(SAVED, "utf8").trim() : null;
+  if (recorded === sha(config)) {
+    console.log(`✓ unchanged since it last matched your password manager's copy`);
+  } else {
+    console.error(`\n✘ ${config} ${recorded ? "has changed since it last matched" : "has not been confirmed against"} your password manager's copy.\n` +
+      `  Compare the two (or save this one there if it's the newer), then run\n` +
+      `  \`npm run config:saved\` and deploy again.\n`);
+    process.exit(1);
+  }
+}

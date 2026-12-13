@@ -118,13 +118,16 @@ the current one:
 
 - Compare it with the copy in your password manager. If they differ, work out
   which is newer before deploying; a deploy from a stale file silently undoes
-  the newer settings.
+  the newer settings. Then run `npm run config:saved` in `worker/`: it records
+  the file's fingerprint (in the gitignored `.saved-copy.sha256`), and
+  `npm run deploy` refuses while the file differs from it. An unchanged file
+  needs no new comparison.
 - `npm run deploy` in `worker/` first compares its settings with
   `wrangler.example.jsonc` and stops if a binding or var from the template
   is missing: the code now expects something your config doesn't provide.
   Add it. (`npm run check:config` runs the comparison alone.)
-- After changing it, save the new version back to the password manager, and
-  refresh it on your other machines.
+- After changing it, save the new version back to the password manager, run
+  `npm run config:saved`, and refresh it on your other machines.
 
 Local test data (the dev database and audio under `worker/.wrangler/`) does
 not travel; production data is unaffected.
