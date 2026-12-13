@@ -359,3 +359,10 @@ console errors.
   `src/lib/media-session.ts` for the iOS lock-screen workarounds).
 - Drag-and-drop upload on the admin page, matching filenames to existing
   tracks as new versions (container-backed ingest; next step).
+
+## Icons
+
+`icon-source.svg` is the source of the app icons in `public/`; its header
+comment has the commands that regenerate the PNGs. `public/favicon.svg` is the
+same art in a rounded tile, so a change goes in both. The PNGs stay opaque to
+the edge: iOS draws transparent pixels as black.

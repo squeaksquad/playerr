@@ -1,0 +1,39 @@
+<!-- Source of the app icons in public/ (full-bleed: iOS and Android round the corners).
+     favicon.svg is the same art in a rounded tile, without the tile's grain; edit both.
+     Regenerate (rsvg-convert from librsvg, ffmpeg), in app/:
+       for n in 180 192 512; do rsvg-convert -w $n -h $n icon-source.svg | ffmpeg -loglevel error -y -f png_pipe -i - -pix_fmt rgb24 public/icon-$n.png; done
+       cp public/icon-512.png public/icon-maskable-512.png
+       rsvg-convert -w 32 -h 32 public/favicon.svg > public/icon-32.png
+     The PNGs must stay opaque: iOS draws transparent pixels as black. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE6D8"/><stop offset="1" stop-color="#4F95F2"/></linearGradient>
+    <radialGradient id="glow" cx=".3" cy=".25" r=".65"><stop offset="0" stop-color="#C6FBE4" stop-opacity=".7"/><stop offset="1" stop-color="#B8F5DC" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glow3" cx="0" cy="0" r=".45"><stop offset="0" stop-color="#A86CF7" stop-opacity=".65"/><stop offset=".55" stop-color="#9A78F2" stop-opacity=".25"/><stop offset="1" stop-color="#9A78F2" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glow2" cx=".95" cy=".95" r=".8"><stop offset="0" stop-color="#A86CF7" stop-opacity=".8"/><stop offset=".5" stop-color="#9A78F2" stop-opacity=".35"/><stop offset="1" stop-color="#9A78F2" stop-opacity="0"/></radialGradient>
+    <!-- edges fall off a little, like a lit tile -->
+    <radialGradient id="vignette" cx=".5" cy=".42" r=".75"><stop offset=".6" stop-color="#0A1E3A" stop-opacity="0"/><stop offset="1" stop-color="#0A1E3A" stop-opacity=".14"/></radialGradient>
+    <!-- glass sheen over the top half -->
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".5"/><stop offset=".7" stop-color="#FFFFFF" stop-opacity=".1"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".18"/></linearGradient>
+    <filter id="grain" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .05 0"/></filter>
+    <linearGradient id="tri" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".5" stop-color="#E9F1F9"/><stop offset="1" stop-color="#AFC6E3"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="1"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".55"/></linearGradient>
+    <mask id="trimask" maskUnits="userSpaceOnUse" x="0" y="0" width="180" height="180"><path d="M73.2 58.9V121.1L122.5 90Z" fill="#fff" stroke="#fff" stroke-width="12" stroke-linejoin="round"/></mask>
+    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8FA9C8"/><stop offset="1" stop-color="#5E7AA6"/></linearGradient>
+    <filter id="trigrain" filterUnits="userSpaceOnUse" x="0" y="0" width="180" height="180"><feTurbulence type="fractalNoise" baseFrequency="1.4" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 .3  0 0 0 0 .38  0 0 0 0 .55  0 0 0 .22 -.06"/><feComposite in2="SourceAlpha" operator="in"/></filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur in="SourceAlpha" stdDeviation="5"/><feOffset dy="6" result="b"/><feFlood flood-color="#0B1E45" flood-opacity=".6"/><feComposite in2="b" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="180" height="180" fill="url(#bg)"/>
+  <rect width="180" height="180" fill="url(#glow)"/>
+  <rect width="180" height="180" fill="url(#glow2)"/>
+  <rect width="180" height="180" fill="url(#glow3)"/>
+  <rect width="180" height="180" fill="url(#vignette)"/>
+  <rect width="180" height="180" filter="url(#grain)"/>
+  <path d="M0 0H180V78C130 96 50 96 0 84Z" fill="url(#gloss)"/>
+  <g filter="url(#shadow)">
+    <path d="M73.2 58.9V121.1L122.5 90Z" fill="url(#lip)" stroke="url(#lip)" stroke-width="12" stroke-linejoin="round" transform="translate(0 1.8)"/>
+    <path d="M73.2 58.9V121.1L122.5 90Z" fill="url(#tri)" stroke="url(#tri)" stroke-width="12" stroke-linejoin="round"/>
+  </g>
+  <path d="M73.2 58.9V121.1L122.5 90Z" fill="#000" stroke="#000" stroke-width="12" stroke-linejoin="round" filter="url(#trigrain)"/>
+  <path d="M60 46H132V84C112 79 84 80 60 87Z" fill="url(#shine)" mask="url(#trimask)"/>
+</svg>
