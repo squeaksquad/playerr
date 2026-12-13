@@ -1080,7 +1080,9 @@
   .grip { color: var(--faint); cursor: grab; letter-spacing: -2px; text-align: center; padding-left: 8px; }
   .pos { color: var(--muted); }
   .exp { width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center; color: var(--muted); }
-  .exp:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  /* Only where hovering is real: on a touchscreen the tapped button kept the hover fill, a grey box beside the open row. */
+  @media (hover: hover) { .exp:hover:not(:disabled) { background: var(--hover); color: var(--ink); } }
+  .exp:focus-visible { background: var(--hover); color: var(--ink); }
   .chev { display: inline-block; font-size: 18px; line-height: 1; transition: transform .12s; transform: translateY(-1px); }
   .chev.down { transform: rotate(90deg); }
   .titlecell { white-space: normal; }
