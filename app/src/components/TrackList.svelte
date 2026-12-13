@@ -276,7 +276,7 @@
                 aria-pressed={apShown}
                 title={apShown ? `${apTitle}${onunapprovetrack && canTrackApprove ? ". Tap to undo" : ""}` : ap ? `${apTitle}. Tap to approve ${versionName(shown.meta)} instead` : "Approve this track: tells your engineer it's good to go. The album's deliverables unlock once the whole album is approved."}
                 onclick={(e) => { e.stopPropagation(); if (apShown) void unapproveTrack(tid); else void approveTrack(tid, shown.meta!.versionId); }}>
-                <Icon name="check" size={15} /><span class="apvtext">{apShown ? "Approved" : ap ? `Approve ${versionName(shown.meta)}` : "Approve"}</span>
+                <Icon name="check" size={15} /><span class="apvtext">{apShown ? "Approved" : ap ? `Approve ${versionName(shown.meta)}` : "Approve"}</span><span class="apvshort">{apShown ? "Approved" : "Approve"}</span>
               </button>
             {/if}
             {#if canDownload && shown?.meta?.downloadUrl}
@@ -456,9 +456,15 @@
     /* Who and when move to the tooltip when there's an action beside them. */
     .status:has(.btn) .by { display: none; }
   }
-  /* Upright phones: Download and Approve become icon buttons so the title keeps its room. */
+  .apvshort { display: none; }
+  /* Upright phones: Download becomes an icon button so the title keeps its room. Approve keeps a
+     short word ("Approve" / "Approved") in a small outlined pill: a bare check didn't read as a button. */
   @media (max-width: 600px) {
     .dltext, .apvtext { display: none; }
-    .apv, .dl { padding: 7px 10px; }
+    .dl { padding: 7px 10px; }
+    .apvshort { display: inline; }
+    .apv { gap: 4px; padding: 4px 10px 4px 8px; font-size: 12.5px; font-weight: 500; border-radius: 999px; }
+    .apv:not(.on) { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
+    .apv.on { border-color: transparent; }
   }
 </style>

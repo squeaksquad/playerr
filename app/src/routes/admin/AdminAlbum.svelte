@@ -1103,7 +1103,13 @@
   .vlabel { color: var(--muted); font-size: 12.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: baseline; }
   .vlabel:hover { color: var(--accent); }
   .vlabel.unset { color: var(--faint); opacity: 0; }
-  tr:hover .vlabel.unset, .vlabel.unset:focus-visible, .versions .vlabel.unset { opacity: 1; }
+  .vlabel.unset:focus-visible, .versions .vlabel.unset { opacity: 1; }
+  /* Revealed on row hover only where hovering is real. On iPhone a tap that reveals something is
+     taken as a hover, so the first tap on a row's chevron or title only showed "+ label" and the
+     second did the job. Touchscreens add a label in the expanded row's versions table. */
+  @media (hover: hover) { tr:hover .vlabel.unset { opacity: 1; } }
+  /* …and the hidden "+ label" in the track's own row isn't left there as an invisible tap target. */
+  @media (hover: none) { tr.track .vlabel.unset:not(:focus-visible) { display: none; } }
   .labelinput { flex: 1 1 auto; width: 100%; min-width: 0; padding: 3px 6px; font-size: 12.5px; }
   .vcount { color: var(--muted); margin-left: 4px; }
   /* Versions of a song are usually told apart by the end of the name (…BDMaster2.wav), so the ellipsis goes first. */
