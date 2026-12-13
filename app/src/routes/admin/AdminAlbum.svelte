@@ -491,7 +491,7 @@
 <div class="wrap">
   <!-- Messages sit beside the back button, in space that's otherwise empty, so they don't push the page down. -->
   <div class="topbar">
-    <button class="btn small back" onclick={onback}>← Albums</button>
+    <button class="btn small back" onclick={onback}><Icon name="arrow-left" size={15} /> Albums</button>
     {#if error}<div class="banner bad" role="alert">{error} <button onclick={() => (error = null)}>dismiss</button></div>
     {:else if notice}<div class="banner ok" role="status">{notice}</div>{/if}
   </div>

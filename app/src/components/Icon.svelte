@@ -1,5 +1,5 @@
 <script lang="ts">
-  let { name, size = 18 }: { name: "play" | "pause" | "prev" | "next" | "volume" | "mute" | "download" | "check" | "comment" | "loop" | "share" | "mail" | "chevron-down" | "add-square" | "x"; size?: number } = $props();
+  let { name, size = 18 }: { name: "play" | "pause" | "prev" | "next" | "volume" | "mute" | "download" | "check" | "comment" | "loop" | "share" | "mail" | "chevron-down" | "add-square" | "x" | "arrow-left"; size?: number } = $props();
 </script>
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -18,5 +18,6 @@
   {:else if name === "share"}<path d="M12 15V4M8 8l4-4 4 4"/><path d="M6 11v7.5A1.5 1.5 0 0 0 7.5 20h9a1.5 1.5 0 0 0 1.5-1.5V11"/>
   {:else if name === "add-square"}<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7M8.5 12h7"/>
   {:else if name === "x"}<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>
+  {:else if name === "arrow-left"}<path d="M19 12H5M11 6l-6 6 6 6"/>
   {/if}
 </svg>
