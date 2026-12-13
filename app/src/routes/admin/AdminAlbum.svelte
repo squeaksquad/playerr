@@ -631,7 +631,7 @@
               ondragend={() => { dragId = dropAt = null; armed = null; }}>
               <td class="grip col-grip" title="Drag between rows to reorder, or onto a track to stack" onpointerdown={() => (armed = t.id)} onpointerup={() => { if (dragId === null) armed = null; }}>⋮⋮</td>
               <td class="num pos col-pos">{t.position}</td>
-              <td><button class="exp" aria-label={open ? "Collapse versions" : "Show all versions"} aria-expanded={open} onclick={() => toggle(t.id)}><span class="chev" class:down={open}>›</span></button></td>
+              <td class="expcell"><button class="exp" aria-label={open ? "Collapse versions" : "Show all versions"} aria-expanded={open} onclick={() => toggle(t.id)}><span class="chev" class:down={open}>›</span></button></td>
               <td>{#if newest}<button class="rowplay" class:on={playingVersionId === newest.id} aria-label={playingVersionId === newest.id ? "Pause" : `Preview ${t.title}`} onclick={() => playingVersionId === newest.id ? player.pause() : void player.playVersion(newest.id)}><Icon name={playingVersionId === newest.id ? "pause" : "play"} size={13} /></button>{/if}</td>
               <td class="titlecell">
                 {#if editingTrack === t.id}
@@ -1112,4 +1112,12 @@
   .gap { width: 16px; }
   .date { color: var(--muted); font-size: 12.5px; }
   .muted { color: var(--muted); }
+  /* Touchscreens: the expand chevron was a 22px target right beside the play button. Give it a
+     finger-sized one (a wider column, so it can't overlap play) and a bigger chevron. */
+  @media (pointer: coarse) {
+    .c-exp { width: 50px; }
+    td.expcell { padding-left: 4px; padding-right: 6px; }
+    .exp { width: 40px; height: 40px; border-radius: 8px; }
+    .exp .chev { font-size: 24px; }
+  }
 </style>
