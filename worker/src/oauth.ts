@@ -42,11 +42,16 @@ export function oauthProvider(env: Env, defaultHandler: ExportedHandler<Env>): O
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function page(title: string, body: string, status = 200, headers = new Headers()): Response {
+/**
+ * `formAction`: where the page's form may end up. CSP form-action also covers the redirect after
+ * the post, so the consent page must allow the client's redirect URI, or the browser drops the
+ * redirect back to the agent after Allow (and a second press finds the approval already used).
+ */
+function page(title: string, body: string, status = 200, headers = new Headers(), formAction = "'self'"): Response {
   headers.set("content-type", "text/html; charset=utf-8");
   headers.set("cache-control", "no-store");
   headers.set("x-frame-options", "DENY");
-  headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  headers.set("content-security-policy", `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`);
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>${esc(title)} · Playerr</title><style>
 body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 16px;background:Canvas;color:CanvasText}
@@ -67,7 +72,7 @@ function consentPage(d: ConsentDescription, handle: string): string {
 Access goes to <strong>${esc(d.redirectHost)}</strong>.</p>
 ${d.redirectIsLoopback ? `<p class="warn"><strong>This sends access to an app on this computer.</strong> Continue only if you just started connecting it.</p>` : ""}
 <p id="who">Checking who's signed in…</p>
-<form method="post" class="box">
+<form method="post" class="box" onsubmit="setTimeout(()=>{for(const b of this.querySelectorAll('button'))b.disabled=true})">
 <input type="hidden" name="handle" value="${esc(handle)}"><input type="hidden" name="scope" value="${READ}">
 ${scopes}${requested.has("offline_access") ? `<input type="hidden" name="scope" value="offline_access">` : ""}
 <p><small>It acts as you, through the same checks as the admin pages. It can't delete albums, tracks or versions, upload, or see storage keys. Every call is logged, and you can disconnect it under Connected agents.</small></p>
@@ -82,6 +87,12 @@ fetch("/api/whoami",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).the
 </script>`;
 }
 
+/** The redirect URI as a CSP source: its origin, or for a native app's private-use URI its scheme. */
+function redirectSource(uri: string): string {
+  const u = new URL(uri);
+  return u.protocol === "https:" || u.protocol === "http:" ? u.origin : u.protocol;
+}
+
 export const oauth = new Hono<{ Bindings: OAuthEnv }>();
 
 oauth.get("/authorize", async (c) => {
@@ -90,7 +101,7 @@ oauth.get("/authorize", async (c) => {
     const request = await helpers.parseAuthRequest(c.req.raw);
     const details = await helpers.describeConsent(request);
     const consent = await helpers.beginConsent(request);
-    return page(`Allow ${details.clientName}`, consentPage(details, consent.handle), 200, consent.headers);
+    return page(`Allow ${details.clientName}`, consentPage(details, consent.handle), 200, consent.headers, `'self' ${redirectSource(details.redirectUri)}`);
   } catch (err) { return authError(err); }
 });
 
