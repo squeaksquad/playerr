@@ -4,12 +4,31 @@ queries, so the API token needs D1 Read and nothing more (the export endpoint
 needs Edit). Values come back through SQLite's quote(), so every type,
 including blobs, is written as the exact SQL literal.
 
-Usage: d1_dump.py <out.sql.gz>     env: CF_ACCOUNT_ID D1_DATABASE_ID D1_API_TOKEN
+Usage: d1_dump.py <out.sql.gz>
+Settings CF_ACCOUNT_ID D1_DATABASE_ID D1_API_TOKEN come from the file named by
+PLAYERR_BACKUP_ENV (KEY=VALUE lines, as in backup.env), else the environment.
+Reading the file keeps the token out of the environment, which sudo's
+log_subcmds would log.
 The dump has no BEGIN/COMMIT, so `wrangler d1 execute --file` accepts it.
 """
 import datetime, gzip, json, os, sqlite3, sys, time, urllib.error, urllib.request
 
-ACCT, DB, TOK = os.environ["CF_ACCOUNT_ID"], os.environ["D1_DATABASE_ID"], os.environ["D1_API_TOKEN"]
+
+def settings():
+    s = dict(os.environ)
+    path = os.environ.get("PLAYERR_BACKUP_ENV")
+    if path:
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    s[k.strip()] = v.strip().strip("'\"")
+    return s
+
+
+_S = settings()
+ACCT, DB, TOK = _S["CF_ACCOUNT_ID"], _S["D1_DATABASE_ID"], _S["D1_API_TOKEN"]
 URL = f"https://api.cloudflare.com/client/v4/accounts/{ACCT}/d1/database/{DB}/raw"
 PAGE = 400
 

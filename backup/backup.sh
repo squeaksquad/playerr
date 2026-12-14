@@ -10,14 +10,18 @@ set -uo pipefail
 BASE="${PLAYERR_BACKUP_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 KEEP_DUMPS="${KEEP_DUMPS:-60}"
 mkdir -p "$BASE/r2" "$BASE/d1" "$BASE/log"
-set -a; . "$BASE/conf/backup.env"; set +a
+# Secrets never go into the environment or onto a command line: sudo with
+# log_subcmds (TrueNAS runs cron jobs that way) logs every child's argv and
+# environment. So backup.env is read without exporting, rclone gets a config
+# file, and d1_dump.py reads backup.env itself.
+. "$BASE/conf/backup.env"
 exec 3>&2 >>"$BASE/log/backup.log" 2>&1
 exec 9>"$BASE/log/.lock"; flock -n 9 || { echo "$(date -Is) another run is in progress"; exit 0; }
 echo "=== $(date -Is) start"
 rc=0
-export RCLONE_CONFIG=/dev/null RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare RCLONE_CONFIG_R2_REGION=auto \
-  RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
-  RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" RCLONE_CONFIG_R2_ENDPOINT="$R2_ENDPOINT"
+export RCLONE_CONFIG="$BASE/conf/rclone.conf"
+(umask 077; printf '[R2]\ntype = s3\nprovider = Cloudflare\nregion = auto\nno_check_bucket = true\nendpoint = %s\naccess_key_id = %s\nsecret_access_key = %s\n' \
+  "$R2_ENDPOINT" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" > "$RCLONE_CONFIG")
 
 # 1. R2: copy only. Keys are content-addressed, so objects never change, and
 #    something deleted in R2 stays here.
@@ -30,7 +34,7 @@ bad=0; while IFS= read -r -d '' f; do n=$(basename "$f"); [ "${n%%.*}" = "$(sha2
 echo "r2: $(find "$BASE/r2" -type f | wc -l) files, $(du -sh --apparent-size "$BASE/r2" | cut -f1)"
 
 # 2. D1: dated dump, restore-tested by the script before it is kept.
-python3 "$BASE/bin/d1_dump.py" "$BASE/d1/playerr-$(date +%F).sql.gz" || rc=1
+PLAYERR_BACKUP_ENV="$BASE/conf/backup.env" python3 "$BASE/bin/d1_dump.py" "$BASE/d1/playerr-$(date +%F).sql.gz" || rc=1
 ls -1t "$BASE"/d1/playerr-*.sql.gz 2>/dev/null | tail -n +$((KEEP_DUMPS + 1)) | xargs -r rm -f --
 
 # To test that a failure reaches you: touch conf/fail-once. The next run does

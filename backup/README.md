@@ -57,6 +57,12 @@ schedule it daily as root:
 15 4 * * *  bash /path/to/PlayerrBackup/bin/backup.sh
 ```
 
+The tokens never reach an environment variable or a command line: TrueNAS
+runs cron jobs through sudo with `log_subcmds`, which writes every child
+process's argv and environment to the system journal. `backup.sh` reads
+`backup.env` without exporting it, writes `conf/rclone.conf` (mode 600) for
+rclone, and `d1_dump.py` reads `backup.env` itself.
+
 Keep the directory off any network share: the dump holds client names,
 comments and admin emails, and `backup.env` holds the tokens.
 
