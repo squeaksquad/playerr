@@ -7,7 +7,9 @@
   "name": "playerr",
   "main": "src/index.ts",
   "compatibility_date": "2026-09-15",
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public: the MCP OAuth server fetches an agent's
+  // client metadata document from its URL, and must not reach anything private.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "routes": [{ "pattern": "playerr.example.com", "custom_domain": true }],
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "d1_databases": [
@@ -17,6 +19,11 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
+  ],
+  // OAuth grants and tokens for the MCP endpoint (src/oauth.ts). Create it with
+  // `npx wrangler kv namespace create OAUTH_KV` and put its id here.
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }
   ],
   "r2_buckets": [
     { "binding": "AUDIO", "bucket_name": "playerr-audio" }

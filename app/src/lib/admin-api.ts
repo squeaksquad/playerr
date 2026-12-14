@@ -194,6 +194,9 @@ export const passkeyAuth = {
   },
 };
 
+export interface Agent { id: string; client: string; client_id: string; scope: string[]; connected_at: string; expires_at: string | null; last_used_at: string | null; calls: number }
+export interface AgentCall { at: string; client: string; tool: string; args: string; error: string | null }
+
 export interface NotificationPrefs {
   comments: "off" | "hourly" | "daily"; downloads: "off" | "instant" | "daily"; approvals: number; digest_hour: number; timezone: string;
 }
@@ -203,6 +206,10 @@ export const admin = {
   notifications: () => call<NotificationState>("/notifications"),
   saveNotifications: (p: NotificationPrefs) => call<NotificationState>("/notifications", { method: "PUT", body: JSON.stringify(p) }),
   testNotification: () => call<{ ok: true }>("/notifications/test", { method: "POST" }),
+  /** AI agents connected through the MCP endpoint (worker/src/agents.ts), and what they did. */
+  agents: () => call<Agent[]>("/agents"),
+  agentLog: (limit = 50) => call<AgentCall[]>(`/agents/log?limit=${limit}`),
+  disconnectAgent: (id: string) => call<{ ok: true }>(`/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
   whoami: () => call<{ admin: string; via: "token" | "passkey" | "email" | "access" | "device" | "session" }>("/whoami"),
   albums: () => call<Album[]>("/albums"),
   album: (id: string) => call<AlbumDetail>(`/albums/${id}`),

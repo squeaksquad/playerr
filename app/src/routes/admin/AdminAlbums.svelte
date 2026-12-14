@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "../../components/Icon.svelte";
-  import { admin, deviceName, isCancel, passkeyAuth, type Album, type NotificationPrefs, type NotificationState, type Passkey } from "../../lib/admin-api.ts";
+  import { admin, deviceName, isCancel, passkeyAuth, type Album, type NotificationPrefs, type NotificationState, type Passkey, type Agent, type AgentCall } from "../../lib/admin-api.ts";
   let { onopen, onsignout }: { onopen: (id: string) => void; onsignout: () => void } = $props();
   let albums = $state<Album[] | null>(null);
   let error = $state<string | null>(null);
@@ -108,6 +108,26 @@
     try { await admin.testNotification(); notifyMsg = `Test email sent to ${notify?.email}.`; }
     catch (e) { notifyMsg = (e as Error).message; } finally { notifyBusy = false; }
   }
+  // ---- AI agents connected through the MCP endpoint (see worker/src/oauth.ts, agents.ts) ----
+  let showAgents = $state(new URLSearchParams(location.search).has("agents"));
+  if (showAgents) history.replaceState(history.state, "", location.pathname);
+  let agents = $state<Agent[] | null>(null);
+  let agentLog = $state<AgentCall[] | null>(null);
+  let agentMsg = $state<string | null>(null);
+  let confirmDisconnect = $state<string | null>(null);
+  const SCOPE_NAMES: Record<string, string> = { "playerr:read": "read", "playerr:comment": "comment", "playerr:manage": "manage links and albums" };
+  async function loadAgents() {
+    try { [agents, agentLog] = await Promise.all([admin.agents(), admin.agentLog(30)]); }
+    catch (e) { agentMsg = (e as Error).message; }
+  }
+  $effect(() => { if (showAgents && !agents) void loadAgents(); });
+  async function disconnect(a: Agent) {
+    if (confirmDisconnect !== a.id) { confirmDisconnect = a.id; return; }
+    confirmDisconnect = null;
+    try { await admin.disconnectAgent(a.id); await loadAgents(); }
+    catch (e) { agentMsg = (e as Error).message; }
+  }
+  const whenTime = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 </script>
 
@@ -121,6 +141,7 @@
       <div class="actions">
         <button class="small-link" onclick={() => (showNotify = !showNotify)}>Notifications</button>
         <button class="small-link" onclick={() => (showKeys = !showKeys)}>Passkeys</button>
+        <button class="small-link" onclick={() => (showAgents = !showAgents)}>Agents</button>
         <button class="small-link" onclick={onsignout}>Sign out</button>
       </div>
       <select class="sort" bind:value={sort} aria-label="Sort albums by" title="Sort albums by">
@@ -216,6 +237,44 @@
       {/if}
     </section>
   {/if}
+  {#if showAgents}
+    <section class="card keys">
+      <div class="keyhead"><span class="eyebrow">Connected agents</span></div>
+      {#if agents?.length}
+        <ul class="keylist">
+          {#each agents as a (a.id)}
+            <li>
+              <span class="kwho"><span class="kname">{a.client}</span>
+                <span class="kmeta">{a.scope.filter((s) => SCOPE_NAMES[s]).map((s) => SCOPE_NAMES[s]).join(", ")} · connected {when(a.connected_at)}{a.last_used_at ? ` · last used ${when(a.last_used_at)}` : ""}</span></span>
+              {#if confirmDisconnect === a.id}
+                <span class="confirm">Disconnect? It stops working within the hour.</span>
+                <button class="btn small danger-btn" onclick={() => disconnect(a)}>Disconnect</button>
+                <button class="small-link" onclick={() => (confirmDisconnect = null)}>keep</button>
+              {:else}
+                <button class="small-link danger" onclick={() => disconnect(a)}>disconnect</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {:else if agents}
+        <p class="hint">No agents connected.</p>
+      {:else}
+        <p class="hint">{agentMsg ?? "Loading…"}</p>
+      {/if}
+      <p class="hint">An AI agent (Claude, or another app that speaks MCP) connects to <code>{location.origin}/mcp</code>. You approve it once on a page that asks what it may do; it acts as you, through the same checks as these pages, and can't delete anything or upload.</p>
+      {#if agentLog?.length}
+        <details class="agentlog">
+          <summary>Recent agent actions</summary>
+          <ul>
+            {#each agentLog as l}
+              <li><span class="kmeta">{whenTime(l.at)} · {l.client}</span> <code>{l.tool}</code>{#if l.error} <span class="danger">failed: {l.error}</span>{/if}</li>
+            {/each}
+          </ul>
+        </details>
+      {/if}
+      {#if agentMsg && agents}<p class="hint">{agentMsg}</p>{/if}
+    </section>
+  {/if}
   {#if creating}
     <form class="card newalbum" onsubmit={(e) => { e.preventDefault(); void create(); }}>
       <div class="field"><label for="new-title">Title</label><input id="new-title" bind:value={title} placeholder="Album or project title" required /></div>
@@ -302,6 +361,11 @@
   .confirm { font-size: 12.5px; color: var(--bad); }
   .small-link.danger:hover { color: var(--bad); }
   .danger-btn { border-color: var(--bad); color: var(--bad); }
+  .agentlog { margin-top: 10px; font-size: 13px; }
+  .agentlog summary { cursor: pointer; color: var(--muted); }
+  .agentlog ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+  .agentlog .danger { color: var(--bad); }
+  .keys code { font-size: 12.5px; overflow-wrap: anywhere; }
   .addkey { display: flex; gap: 8px; flex-wrap: wrap; }
   .addkey input { flex: 1; min-width: 160px; }
   .nform { display: grid; grid-template-columns: max-content 1fr; gap: 10px 16px; align-items: center; font-size: 14px; }

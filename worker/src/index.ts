@@ -6,6 +6,7 @@ import { auth } from "./passkeys.ts";
 import { members } from "./members.ts";
 import { runNotifications } from "./notify.ts";
 import { dropOriginals } from "./wav.ts";
+import { oauth, oauthProvider } from "./oauth.ts";
 export { IngestContainer } from "./container.ts";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -16,6 +17,8 @@ app.route("/s", publicShare);
 app.route("/pair", pair);
 app.route("/auth", auth);
 app.route("/m", members);
+// The MCP endpoint's consent page; /mcp itself and the OAuth endpoints are the provider's (src/oauth.ts).
+app.route("/oauth", oauth as unknown as Hono<{ Bindings: Env }>);
 
 // The app (client share page + admin) is a single-page bundle in the assets
 // binding. Static files are served before the Worker runs; these routes
@@ -66,8 +69,12 @@ app.onError((err, c) => {
   return c.json({ error: "internal error" }, 500);
 });
 
+const appHandler: ExportedHandler<Env> = { fetch: (req, env, ctx) => app.fetch(req, env, ctx) };
+
 export default {
-  fetch: app.fetch,
+  // The OAuth provider answers /mcp (with a valid token), its discovery and token endpoints,
+  // and passes everything else to the app with env.OAUTH_PROVIDER added.
+  fetch: (req, env, ctx) => oauthProvider(env, appHandler).fetch(req, env, ctx),
   // Cron (wrangler.jsonc triggers): comment digests and download emails, and
   // deleting original bounces once their FLAC is verified (src/wav.ts).
   scheduled(_event, env, ctx) { ctx.waitUntil(Promise.all([runNotifications(env), dropOriginals(env)])); },

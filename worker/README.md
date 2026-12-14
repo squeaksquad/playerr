@@ -82,6 +82,9 @@ binding, var or limit goes in both. `npm run check` typechecks.
   and the public `/s/:token` routes.
 - `src/comments.ts` — comment validation, insertion, resolution and
   carry-forward; used by both the public and admin routes.
+- `src/mcp.ts`, `src/oauth.ts`, `src/agents.ts` — the MCP endpoint for AI
+  agents, its OAuth consent page, and the admin's list of connected agents
+  (see [MCP](#mcp-ai-agents)).
 - `migrations/0002_comment_share.sql` — records which share a comment came through.
 
 ## API (all under `/api`, bearer `INGEST_TOKEN`)
@@ -308,6 +311,65 @@ then nothing is sent and cursors wait.
 Locally, `wrangler dev --test-scheduled` exposes `/__scheduled` to run the
 cron, and simulated emails are written to files named in the dev log.
 
+## MCP (AI agents)
+
+`/mcp` is a remote [MCP](https://modelcontextprotocol.io) server, so an AI
+agent (Claude, or another app that speaks MCP) can work in Playerr for an
+admin: read albums and comments, leave comments, make and revoke links.
+Connect it by giving the agent `https://playerr.example.com/mcp` as a custom
+connector or remote MCP server.
+
+**Sign-in is OAuth 2.1**, run by `@cloudflare/workers-oauth-provider`
+(`src/oauth.ts`; grants and tokens in the `OAUTH_KV` namespace, stored only
+as hashes). The agent finds the authorization server from `/mcp`'s 401
+(`/.well-known/oauth-protected-resource/mcp`), registers itself
+(`/oauth/register`, or a Client ID Metadata Document, which is why the
+config has `global_fetch_strictly_public`), and sends the admin to
+`/oauth/authorize`. That page needs the admin signed in in the same browser,
+shows the app's name and where access goes, and lets the admin untick
+scopes. The session cookie is `SameSite=Strict`, so it doesn't arrive with
+the redirect from the agent's site: the page asks `/api/whoami` to show who
+is signed in, and the form posts same-origin, where the session is checked
+again. Access tokens last an hour; a grant lasts while the agent keeps using
+it (30 days idle), at most 90 days. Connecting the same app again replaces
+its earlier grant.
+
+| Scope | Tools |
+|---|---|
+| `playerr:read` (always) | `list_albums`, `get_album`, `list_comments`, `list_links`, `album_activity`, `list_uploads` |
+| `playerr:comment` | `add_comment`, `resolve_comment`, `carry_forward_comments` |
+| `playerr:manage` | `create_link`, `get_link`, `update_link`, `revoke_link`, `update_album`, `update_track`, `update_version`, `reorder_tracks` |
+
+Tools outside the granted scopes aren't listed. There is no tool to delete
+an album, track, version or comment, upload, or manage collaborators.
+
+**Each tool calls the admin API in-process** (`src/mcp.ts`): the request is
+registered in a `WeakMap` in `src/auth.ts` with the admin it acts for, so
+`requireAdmin` accepts it without a token, and nothing arriving over the
+network can claim to be one. The API's validation applies unchanged.
+Results drop object keys, token and password hashes, peaks and checksums.
+`get_album` passes `?seen=0` so an agent reading an album doesn't clear the
+admin's new-comment count. Positions stay integer samples; `add_comment`
+also takes `at` as `m:ss.mmm` or seconds and converts at the version's rate,
+and results add a `time` for display. `create_link` returns the URL but not
+the bare token.
+
+**Every call is logged** in `mcp_calls` (migration 0029): admin, client, tool,
+arguments (a password becomes `(set)`), error. Results aren't kept.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/agents` | this admin's connected agents: scopes, connected, last used, calls |
+| DELETE | `/api/agents/:id` | disconnect one (its refresh token stops at once, an access token within the hour) |
+| GET | `/api/agents/log?limit=` | recent calls, newest first |
+
+The admin app shows these under **Agents** on the albums page.
+
+To test locally, `wrangler dev` needs `--local-upstream localhost:<port>`:
+otherwise requests carry the production hostname from `routes`, which
+doesn't match the resource the provider was built for, and `/mcp` answers
+without its discovery link.
+
 ## Ingest container
 
 `src/container.ts` is a Durable Object wrapping the image built from
@@ -366,6 +428,7 @@ cd worker && npm install
 npx wrangler login
 npx wrangler d1 create playerr              # prints a database_id
 npx wrangler r2 bucket create playerr-audio
+npx wrangler kv namespace create OAUTH_KV    # prints an id (MCP sign-in)
 ```
 
 Keep the D1 name `playerr`: the `db:migrate` scripts in `package.json` use
@@ -384,6 +447,7 @@ copy somewhere safe). Replace the placeholders:
 |---|---|
 | `routes[0].pattern` | your hostname, e.g. `playerr.example.com` |
 | `d1_databases[0].database_id` | the id from step 1 |
+| `kv_namespaces[0].id` | the `OAUTH_KV` id from step 1 |
 | `vars.PUBLIC_BASE_URL` | `https://<your hostname>` (also the passkey relying party; no trailing slash) |
 | `vars.INTERNAL_API_BASE` | the same URL (the container calls back through it) |
 | `vars.EMAIL_FROM`, `vars.NOTIFY_FROM` | sender addresses on your domain, e.g. `signin@example.com`, `digest@example.com` |

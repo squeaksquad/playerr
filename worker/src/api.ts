@@ -10,6 +10,7 @@ import { dispatchJob, markJob, type JobRow } from "./ingest.ts";
 import { approveAlbum, approveRemainingTracks, streamObject } from "./shares.ts";
 import { defaultPrefs, emailReady, notifyDeliverables, sendTest, validTimezone, type NotificationPrefs } from "./notify.ts";
 import { adminCollaborators, collaboratorAdmin, LABEL_MAX } from "./collaborators.ts";
+import { agentsAdmin } from "./agents.ts";
 
 export const api = new Hono<{ Bindings: Env; Variables: AdminVars }>();
 // Dev only: the app runs on another localhost port. In production the app is
@@ -23,6 +24,7 @@ api.use("*", cors({
 api.use("*", requireAdmin);
 api.route("/passkeys", passkeys);
 api.route("/", collaboratorAdmin);
+api.route("/", agentsAdmin as unknown as Hono<{ Bindings: Env; Variables: AdminVars }>);
 
 api.get("/whoami", (c) => c.json({ admin: c.get("admin"), via: c.get("via") }));
 
@@ -65,7 +67,8 @@ api.get("/albums/:id", async (c) => {
   const id = c.req.param("id");
   const album = await c.env.DB.prepare("SELECT * FROM albums WHERE id = ? OR slug = ?").bind(id, id).first<AlbumRow>();
   if (!album) return c.json({ error: "not found" }, 404);
-  c.executionCtx.waitUntil(c.env.DB.prepare("UPDATE albums SET comments_seen_at = ? WHERE id = ?").bind(now(), album.id).run());
+  // Opening the album marks its comments seen; ?seen=0 (an agent reading it through MCP) leaves them new.
+  if (c.req.query("seen") !== "0") c.executionCtx.waitUntil(c.env.DB.prepare("UPDATE albums SET comments_seen_at = ? WHERE id = ?").bind(now(), album.id).run());
   const tracks = (await c.env.DB.prepare("SELECT * FROM tracks WHERE album_id = ? ORDER BY position").bind(album.id).all<TrackRow>()).results;
   const versions = (await c.env.DB.prepare(
     "SELECT v.* FROM versions v JOIN tracks t ON t.id = v.track_id WHERE t.album_id = ? ORDER BY t.position, v.version_number",

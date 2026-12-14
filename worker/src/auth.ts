@@ -155,8 +155,32 @@ export async function checkMemberSession(db: D1Database, url: string, cookieHead
   return { email: row.email, refresh: sessionCookie(url, value, SESSION_DAYS * 86400, MEMBER_COOKIE) };
 }
 
+/**
+ * Requests the MCP endpoint (src/mcp.ts) builds and hands straight to the
+ * admin API in the same isolate, with the admin they act for. A WeakMap
+ * keyed by the Request object, so nothing that arrives over the network can
+ * claim an entry: no header or token is involved.
+ */
+const internalRequests = new WeakMap<Request, { admin: string; via: string }>();
+export function internalAdminRequest(req: Request, admin: string, via: string): Request {
+  internalRequests.set(req, { admin, via });
+  return req;
+}
+
+/** The admin signed in on this browser (session cookie or Access), or null. Used by the OAuth consent page. */
+export async function browserAdmin(env: Env, cookieHeader: string | undefined): Promise<string | null> {
+  const session = await checkSession(env.DB, env.PUBLIC_BASE_URL, cookieHeader);
+  if (session) return session.admin;
+  const jwt = /(?:^|;\s*)CF_Authorization=([^;]+)/.exec(cookieHeader ?? "")?.[1];
+  const e = env as Env & { ACCESS_TEAM_DOMAIN?: string; ACCESS_AUD?: string };
+  if (jwt && e.ACCESS_TEAM_DOMAIN && e.ACCESS_AUD) return verifyAccessJwt(jwt, e.ACCESS_TEAM_DOMAIN, e.ACCESS_AUD);
+  return null;
+}
+
 export type AdminVars = { admin: string; via: string };
 export const requireAdmin: MiddlewareHandler<{ Bindings: Env; Variables: AdminVars }> = async (c, next) => {
+  const internal = internalRequests.get(c.req.raw);
+  if (internal) { c.set("admin", internal.admin); c.set("via", internal.via); return next(); }
   const header = c.req.header("authorization") ?? "";
   const presented = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (presented) {

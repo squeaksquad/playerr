@@ -15,9 +15,12 @@
   },
   "dependencies": {
     "@cloudflare/containers": "^0.3.7",
+    "@cloudflare/workers-oauth-provider": "^1.4.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@simplewebauthn/server": "14.0.3",
     "client-zip": "2.5.0",
-    "hono": "^4.13.8"
+    "hono": "^4.13.8",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260915.1",

@@ -10,7 +10,7 @@ instantly, and leave comments pinned to sample positions.
 | Folder | What it is | Details |
 |---|---|---|
 | [`app/`](app/README.md) | The player and the `/admin` pages. Svelte 5 + Vite, installable as a PWA, plays kept albums offline. | [app/README.md](app/README.md) |
-| [`worker/`](worker/README.md) | Cloudflare Worker (Hono): API, share links, audio streaming. D1 for metadata, R2 for audio, a container for browser uploads. Serves the built app. | [worker/README.md](worker/README.md) |
+| [`worker/`](worker/README.md) | Cloudflare Worker (Hono): API, share links, audio streaming, and an MCP endpoint (`/mcp`) for AI agents acting for an admin. D1 for metadata, R2 for audio, a container for browser uploads. Serves the built app. | [worker/README.md](worker/README.md) |
 | [`ingest/`](ingest/README.md) | Python pipeline that measures, encodes to FLAC, verifies lossless, uploads and registers. Runs as a CLI on the Mac and as the Worker's ingest container. | [ingest/README.md](ingest/README.md) |
 | [`engine-prototype/`](engine-prototype/README.md) | The headless audio engine (libFLAC in WASM, decoder worker, AudioWorklet) with its test harness, fixtures and Node tests. The app imports it as `$engine`. | [engine-prototype/README.md](engine-prototype/README.md) |
 | [`backup/`](backup/README.md) | Nightly backup of a deployment's R2 audio and D1 database to a machine you own (a NAS, any Linux box), with read-only tokens. | [backup/README.md](backup/README.md) |
