@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Full-screen player for phones and the installed app: big artwork with the
-  // transport centred under it. Opened from the bar's artwork or title; a swipe
-  // down (or the chevron) puts it away, back to the list and comments.
+  // Full-screen player: big artwork with the transport centred under it on phones;
+  // on wide screens the artwork fills the left and the comments sit beside it.
+  // Opened from the bar's artwork or title; a swipe down (or the chevron, or
+  // Escape) puts it away, back to the list and comments.
   import { onMount } from "svelte";
   import type { Player } from "../lib/player.svelte.ts";
   import type { Comment } from "../lib/api.ts";
@@ -21,6 +22,17 @@
   } = $props();
   // Comments take the artwork's place (like lyrics in a music app); the artwork shrinks beside the title.
   let showComments = $state(false);
+  // Wide screens (not phones on their side) have room for both: artwork left, comments right, always.
+  const wideQuery = typeof matchMedia === "function" ? matchMedia("(min-width: 900px) and (min-height: 540px)") : null;
+  let wide = $state(wideQuery?.matches ?? false);
+  $effect(() => {
+    if (!wideQuery) return;
+    const on = () => (wide = wideQuery.matches);
+    wideQuery.addEventListener("change", on);
+    return () => wideQuery.removeEventListener("change", on);
+  });
+  const canComment = $derived(!!(oncommentadd && oncommentresolve));
+  const commentsOpen = $derived(canComment && (wide || showComments));
   // A tapped marker opens the comments here; the list then scrolls to it.
   $effect(() => { void commentFocus.at; if (pendingFocus() && oncommentadd && oncommentresolve) showComments = true; });
   const openCount = $derived(comments.filter((c) => !c.parent_id && !c.resolved).length);
@@ -56,7 +68,7 @@
   // Drags that start on the timeline or a control belong to them, not to the sheet.
   const ownsDrag = (el: EventTarget | null) => !(el instanceof Element && el.closest(".timeline, button, input, textarea, [role=radiogroup], .cpanel"));
   function down(e: PointerEvent) {
-    if (!ownsDrag(e.target) || leaving) return;
+    if (e.pointerType === "mouse" || !ownsDrag(e.target) || leaving) return;
     pointer = e.pointerId; startY = lastY = e.clientY; lastT = e.timeStamp; velocity = 0; dragging = true;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   }
@@ -75,7 +87,7 @@
 </script>
 
 <div class="backdrop" class:shown style:opacity={shown ? Math.max(0, 1 - offset / window.innerHeight) : 0}></div>
-<div class="sheet" class:dragging class:comments={showComments} class:stacked={versions.length > 1} role="dialog" aria-modal="true" aria-label="Now playing"
+<div class="sheet" class:dragging class:wide class:nocomments={!canComment} class:comments={commentsOpen && !wide} class:stacked={versions.length > 1} role="dialog" aria-modal="true" aria-label="Now playing"
   style:transform={shown ? `translateY(${offset}px)` : "translateY(100%)"}
   onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
   {#if player.artworkUrl}<div class="glow" style:background-image="url({JSON.stringify(player.artworkUrl)})"></div>{/if}
@@ -84,18 +96,19 @@
     <span class="grab" aria-hidden="true"></span>
     <span class="spacer"></span>
   </div>
-  {#if showComments && oncommentadd && oncommentresolve}
+  {#if commentsOpen && oncommentadd && oncommentresolve}
     <div class="cpanel">
       <Comments {comments} frame={player.frame} rate={player.rate} onseek={(f) => player.seek(f)} onadd={oncommentadd} onresolve={oncommentresolve} ondelete={oncommentdelete} />
     </div>
-  {:else}
+  {/if}
+  {#if !commentsOpen || wide}
     <div class="artwrap">
       {#if player.artworkUrl}<img class="art" src={player.artworkUrl} alt="" draggable="false" />
       {:else}<div class="art placeholder" aria-hidden="true"><Icon name="play" size={56} /></div>{/if}
     </div>
   {/if}
-  <div class="info" class:withthumb={showComments && !!player.artworkUrl}>
-    {#if showComments && player.artworkUrl}<img class="thumb" src={player.artworkUrl} alt="" draggable="false" />{/if}
+  <div class="info" class:withthumb={commentsOpen && !wide && !!player.artworkUrl}>
+    {#if commentsOpen && !wide && player.artworkUrl}<img class="thumb" src={player.artworkUrl} alt="" draggable="false" />{/if}
     <div class="infotext">
     <div class="title">{t?.meta?.title ?? t?.name ?? "–"}{#if player.versionTag && versions.length <= 1}<span class="vtag">{player.versionTag}</span>{/if}</div>
     {#if album}<div class="album">{album.title}{album.artist ? ` · ${album.artist}` : ""}</div>{/if}
@@ -115,7 +128,7 @@
     <button class="icon big" aria-label="Next track" onclick={() => player.next()}><Icon name="next" size={30} /></button>
   </div>
   <div class="extra">
-    {#if oncommentadd && oncommentresolve}
+    {#if canComment && !wide}
       <button class="loop" class:on={showComments} aria-pressed={showComments} onclick={() => (showComments = !showComments)}>
         <Icon name="comment" size={16} /><span>{showComments ? "Hide comments" : openCount ? `Comments (${openCount})` : "Comments"}</span>
       </button>
@@ -172,6 +185,31 @@
   .thumb { width: 52px; height: 52px; flex: none; border-radius: 8px; object-fit: cover; }
   .loop { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 500; }
   .loop.on { background: var(--accent-soft); color: var(--accent); }
+  /* Wide screens: artwork fills the left; title, versions and comments on the right;
+     waveform across the bottom; transport under the artwork, loop under the comments. */
+  .sheet.wide {
+    display: grid; align-items: stretch; column-gap: clamp(28px, 4vw, 64px); row-gap: 14px;
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 32vw, 520px);
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "top top" "art info" "art versions" "art cpanel" "scrub scrub" "buttons extra";
+    padding: calc(12px + env(safe-area-inset-top, 0px)) clamp(32px, 4vw, 72px) 28px;
+  }
+  .sheet.wide.nocomments { grid-template-areas: "top top" "art info" "art versions" "art ." "scrub scrub" "buttons extra"; }
+  .sheet.wide > * { width: auto; }
+  .sheet.wide > .artwrap { margin-inline: 0; }
+  .sheet.wide .top { grid-area: top; margin: 0 0 -6px -10px; }
+  .sheet.wide .grab, .sheet.wide .spacer { display: none; }
+  .sheet.wide .artwrap { grid-area: art; }
+  .sheet.wide .art { width: min(100cqw, 100cqh); border-radius: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
+  .sheet.wide .info { grid-area: info; align-self: end; }
+  .sheet.wide .title { font-size: 28px; }
+  .sheet.wide .album { font-size: 15px; }
+  .sheet.wide .versions { grid-area: versions; justify-content: flex-start; }
+  .sheet.wide .cpanel { grid-area: cpanel; border-top: 1px solid var(--line); padding-top: 12px; }
+  .sheet.wide .scrub { grid-area: scrub; }
+  .sheet.wide .buttons { grid-area: buttons; }
+  .sheet.wide .extra { grid-area: extra; align-self: center; }
+  .sheet.wide .glow { inset: -10%; }
   @media (orientation: landscape) and (max-height: 500px) {
     /* Art on the left; controls on the right, centred by the 1fr rows around them. */
     .sheet { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr repeat(6, auto) 1fr; column-gap: 28px; row-gap: 10px; }

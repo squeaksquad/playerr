@@ -260,11 +260,14 @@ copy on the device (Cache Storage, `art/<albumId>`, next to saved audio), so a
 kept album shows its artwork offline: on Home's "Kept on this device" list, in
 the player and on the lock screen. Home deletes artwork of albums no longer kept.
 
-**Now playing** (`NowPlaying.svelte`): on phones (≤700px) and in the installed
-app, tapping the artwork or title in the bottom bar opens a full-screen player:
-big artwork, title, album, waveform scrubber, version switch, transport and
-loop. The artwork (or its placeholder) fills only the height the rows under it
-leave, so a version switch never pushes it into the title. On landscape phones
+**Now playing** (`NowPlaying.svelte`): tapping the artwork or title in the
+bottom bar opens a full-screen player: big artwork, title, album, waveform
+scrubber, version switch, transport and loop. On wide screens (≥900×540) the
+artwork fills the left, the title, version switch and comments sit in a column
+on its right (always open there, so no Comments button), and the waveform runs
+across the bottom with the transport under the artwork; the swipe-down is
+touch-only there (chevron or Escape with a mouse). The artwork (or its
+placeholder) fills only the height the rows under it leave, so a version switch never pushes it into the title. On landscape phones
 the artwork sits left and the controls are centred on the right; the sheet's
 top clears `--top-cover`, the strip `app.css` paints under the status bar.
 **Comments** swaps the artwork for the version's comments (read, add,
@@ -343,7 +346,9 @@ while signed in goes straight to the album list, and the player page shows
 - `src/components/TrackList.svelte` — tracks with the version switch, the
   Download button, and the selected track's format and measurements (LUFS,
   true peak), MD5 verification and a warning when the output rate differs
-  from the file's.
+  from the file's. On wider screens every card reserves that line, so cards
+  keep their height as playback moves; phones still show it only on the
+  selected track.
 
 - `src/components/Comments.svelte` — threads at sample positions, pinned
   position when you start typing, replies, resolve/reopen, carried marker.

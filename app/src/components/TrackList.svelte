@@ -343,15 +343,17 @@
             </form>
           {/if}
           {#if trackError && trackError.id === tid}<p class="err">{trackError.msg}</p>{/if}
-          {#if isHead && shown?.info && shown.meta}
-            <div class="meta num">
+          <!-- Every card keeps this line's room so cards don't change height as playback moves;
+               only the current track fills it in. -->
+          <div class="meta num" class:idle={!isHead} aria-hidden={!isHead}>
+            {#if isHead && shown?.info && shown.meta}
               <span>{kHz(shown.info.sampleRate)} · {shown.info.bitDepth}-bit{shown.info.channels === 1 ? " · mono" : shown.info.channels > 2 ? ` · ${shown.info.channels} ch` : ""}</span>
               <span title="Integrated loudness">{db(shown.meta.integratedLufs, "LUFS")}</span>
               <span title="True peak">{db(shown.meta.truePeakDbtp, "dBTP")}</span>
               {#if shown.md5Match === false}<span class="bad" title="The decoded audio doesn't match the file's MD5 checksum">checksum mismatch</span>{/if}
               {#if player.contextRate && player.contextRate !== shown.info.sampleRate}<span class="warn" title="This device's audio output runs at {kHz(player.contextRate)}, so the system resamples">output {kHz(player.contextRate)}, resampled</span>{/if}
-            </div>
-          {/if}
+            {/if}
+          </div>
           {#if shown?.error}<div class="err">{shown.error}</div>{/if}
         </div>
       </li>
@@ -404,7 +406,7 @@
   .versions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .label { font-size: 12px; color: var(--muted); font-weight: 500; }
   .versions.one { display: none; }
-  .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); min-height: 1lh; }
   .meta .bad { color: var(--bad); } .meta .warn { color: var(--warn); }
   .err { color: var(--bad); font-size: 13px; margin: 0; }
   .notify { display: grid; gap: 6px; margin: -2px 0 12px 4px; font-size: 13px; }
@@ -447,7 +449,7 @@
 
     .versions .label { display: none; }
     .meta { gap: 2px 10px; font-size: 12px; }
-    li:not(.head) .versions { display: none; }
+    li:not(.head) .versions, .meta.idle { display: none; }
     /* The player bar already shows the current track's waveform, so the rows don't repeat it. */
     li :global(.wave) { display: none; }
     li:not(.head) { padding-block: 6px; align-items: start; }

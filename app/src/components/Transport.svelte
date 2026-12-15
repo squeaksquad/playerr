@@ -22,15 +22,7 @@
     document.documentElement.style.setProperty("--transport-h", `${height}px`);
     return () => document.documentElement.style.removeProperty("--transport-h");
   });
-  // Phones and the installed app: tapping the artwork or title opens the full-screen player.
-  const expandQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 700px), (display-mode: standalone)") : null;
-  let canExpand = $state(expandQuery?.matches ?? false);
-  $effect(() => {
-    if (!expandQuery) return;
-    const on = () => (canExpand = expandQuery.matches);
-    expandQuery.addEventListener("change", on);
-    return () => expandQuery.removeEventListener("change", on);
-  });
+  // Tapping the artwork or title opens the full-screen player (on desktop: big artwork with the comments beside it).
   let expanded = $state(false);
   // Phones get the meter as two bare bars on their own row, above the title.
   const phoneQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 700px)") : null;
@@ -60,9 +52,9 @@
         {#if player.loop !== "off"}<span class="looplabel">{player.loop}</span>{/if}
       </button>
     </div>
-    <div class="now" class:expandable={canExpand} role={canExpand ? "button" : undefined} tabindex={canExpand ? 0 : undefined} aria-label={canExpand ? "Open the full-screen player" : undefined}
-      onclick={() => { if (canExpand && t) expanded = true; }}
-      onkeydown={(e) => { if (canExpand && t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); expanded = true; } }}>
+    <div class="now" role="button" tabindex="0" aria-label="Open the full-screen player" title="Open the full-screen player"
+      onclick={() => { if (t) expanded = true; }}
+      onkeydown={(e) => { if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); expanded = true; } }}>
       {#if player.artworkUrl}<img class="art" src={player.artworkUrl} alt="" />{/if}
       <div class="nowtext">
       <div class="title">{t?.meta?.title ?? t?.name ?? "–"}{#if player.versionTag}<span class="vtag" class:multi={(player.currentSlot?.ids.length ?? 1) > 1}>{player.versionTag}</span>{/if}</div>
@@ -109,7 +101,7 @@
   .play:hover { background: var(--accent); color: var(--accent-ink); filter: brightness(1.06); }
   .now { min-width: 0; display: flex; align-items: center; gap: 12px; }
   .nowtext { min-width: 0; }
-  .now.expandable { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .now { cursor: pointer; -webkit-tap-highlight-color: transparent; }
   .art { width: 44px; height: 44px; flex: none; border-radius: 6px; object-fit: cover; border: 1px solid var(--line); }
   .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* With several versions the bar's own version switch says it, except on phones where that switch is hidden. */
