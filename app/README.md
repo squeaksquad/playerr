@@ -65,7 +65,9 @@ Open `http://localhost:5174/s/<token>` with a share token from the Worker
   show no waveform. The transport's timeline is the top half of the playing
   version's waveform (taller on desktop): it is the seek slider, with the
   played part in the accent colour, a thin buffered line under it and comment
-  markers above. Versions without peaks get the plain bar
+  markers above. Dragging it moves the playhead and shows the time without
+  playing; the seek lands on release, so a drag doesn't scrub audibly.
+  Versions without peaks get the plain bar
   (`Timeline.svelte`; drawing shared in `lib/peaks.ts`).
 - Pages widen to 1600px on large screens (share page and admin album), so
   the tracks table and waveforms use the space. The admin album list stays

@@ -13,7 +13,11 @@
   const wavePath = $derived(peaksPath(levels, 32, true));
 
   let bar: HTMLDivElement;
-  let dragging = $state(false);
+  // While dragging, the playhead follows the finger or mouse and the seek lands on
+  // release, so a drag is silent instead of audibly scrubbing (phones decode fast
+  // enough that seeking on every move played snippets all the way along).
+  let drag = $state<number | null>(null);
+  const shown = $derived(drag ?? frame);
   let hoverFrame = $state<number | null>(null);
   let hoverMarker = $state<Comment | null>(null);
 
@@ -27,26 +31,27 @@
 
 <div class="timeline" class:withwave={levels.length > 0}>
   <div class="bar" class:wavebar={levels.length > 0} bind:this={bar} role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax={duration} aria-valuenow={frame}
-    onpointerdown={(e) => { dragging = true; bar.setPointerCapture(e.pointerId); onseek(frameAt(e)); }}
-    onpointermove={(e) => { hoverFrame = frameAt(e); if (dragging) onseek(frameAt(e)); }}
-    onpointerup={(e) => { dragging = false; bar.releasePointerCapture(e.pointerId); }}
+    onpointerdown={(e) => { drag = hoverFrame = frameAt(e); bar.setPointerCapture(e.pointerId); }}
+    onpointermove={(e) => { hoverFrame = frameAt(e); if (drag !== null) drag = hoverFrame; }}
+    onpointerup={(e) => { if (drag !== null) onseek(frameAt(e)); drag = null; if (bar.hasPointerCapture(e.pointerId)) bar.releasePointerCapture(e.pointerId); }}
+    onpointercancel={() => { drag = null; hoverFrame = null; }}
     onpointerleave={() => { hoverFrame = null; }}
     onkeydown={(e) => { if (e.key === "ArrowLeft") onseek(frame - 5 * rate); if (e.key === "ArrowRight") onseek(frame + 5 * rate); }}>
     {#if levels.length}
       <div class="wave" aria-hidden="true">
         <svg viewBox="0 0 {levels.length} 32" preserveAspectRatio="none"><path d={wavePath} /></svg>
-        <svg class="done" style:clip-path="inset(0 {100 - pct(frame)}% 0 0)" viewBox="0 0 {levels.length} 32" preserveAspectRatio="none"><path d={wavePath} /></svg>
+        <svg class="done" style:clip-path="inset(0 {100 - pct(shown)}% 0 0)" viewBox="0 0 {levels.length} 32" preserveAspectRatio="none"><path d={wavePath} /></svg>
       </div>
     {/if}
     <div class="buffered" style:width="{pct(frame + buffered)}%"></div>
-    {#if !levels.length}<div class="played" style:width="{pct(frame)}%"></div>{/if}
+    {#if !levels.length}<div class="played" style:width="{pct(shown)}%"></div>{/if}
     {#each markers as c (c.id)}
       <button class="marker" class:resolved={!!c.resolved} style:left="{pct(c.position_samples)}%"
         onpointerenter={(e) => { if (e.pointerType === "mouse") hoverMarker = c; }} onpointerleave={() => { if (hoverMarker === c) hoverMarker = null; }}
         onfocus={() => (hoverMarker = c)} onblur={() => { if (hoverMarker === c) hoverMarker = null; }} aria-label="Open the comment at {samplesToClock(c.position_samples, rate)}"
         onpointerdown={(e) => e.stopPropagation()} onclick={() => { onseek(c.position_samples); focusComment(c.id); }}></button>
     {/each}
-    <div class="head" style:left="{pct(frame)}%"></div>
+    <div class="head" style:left="{pct(shown)}%"></div>
     {#if hoverMarker}
       {@const p = pct(hoverMarker.position_samples)}
       <div class="tip" class:left={p < 20} class:right={p > 80} style:left="{p}%" role="tooltip">
