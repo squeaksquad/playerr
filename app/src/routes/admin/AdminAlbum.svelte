@@ -504,11 +504,16 @@
 {/snippet}
 
 <div class="wrap">
-  <!-- Messages sit beside the back button, in space that's otherwise empty, so they don't push the page down. -->
   <div class="topbar">
     <button class="btn small back" onclick={onback}><Icon name="arrow-left" size={15} /> Albums</button>
     {#if error}<div class="banner bad" role="alert">{error} <button onclick={() => (error = null)}>dismiss</button></div>
     {:else if notice}<div class="banner ok" role="status">{notice}</div>{/if}
+    {#if album && !editingAlbum}
+      <div class="albumactions">
+        <button class="btn small" onclick={() => { albumTitle = album!.title; albumArtist = album!.artist ?? ""; editingAlbum = true; }}>Rename</button>
+        <button class="small-link danger" onclick={() => askDelete(album!.id)}>delete album</button>
+      </div>
+    {/if}
   </div>
 
   {#if !album}
@@ -548,10 +553,6 @@
           <button role="radio" aria-checked={view === "activity"} class:on={view === "activity"} onclick={() => setView("activity")}>Activity</button>
         </div>
         <button class="btn small" aria-expanded={sharePanel} onclick={() => (sharePanel = !sharePanel)}><Icon name="share" size={14} /> Share</button>
-        {#if !editingAlbum}
-          <button class="btn small" onclick={() => { albumTitle = album!.title; albumArtist = album!.artist ?? ""; editingAlbum = true; }}>Rename</button>
-          <button class="small-link danger" onclick={() => askDelete(album!.id)}>delete album</button>
-        {/if}
       </div>
     </header>
     {#if confirmDelete?.id === album.id}
@@ -996,12 +997,12 @@
   /* Grid items default to min-width: auto; without this one long unbreakable line (a Dropbox link) widens the whole page on a phone. */
   .wrap > * { min-width: 0; }
   .topbar { display: flex; align-items: center; gap: 12px; min-height: 30px; }
+  .albumactions { display: flex; align-items: center; gap: 10px; margin-left: auto; white-space: nowrap; }
   .back { flex: none; gap: 4px; padding-left: 8px; }
   .banner { flex: 1; min-width: 0; padding: 5px 12px; line-height: 1.4; border-radius: var(--radius-sm); font-size: 14px; display: flex; gap: 12px; justify-content: space-between; }
   .banner.bad { background: var(--bad-soft); color: var(--bad); } .banner.ok { background: var(--accent-soft); color: var(--accent); }
   header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
   .headactions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .headactions .small-link { white-space: nowrap; }
   .viewswitch { display: inline-flex; gap: 4px; padding: 3px; background: var(--panel-2); border-radius: var(--radius-sm); }
   .viewswitch button { padding: 5px 12px; border-radius: 5px; font-size: 13px; font-weight: 500; color: var(--muted); transition: background .12s, color .12s; }
   .viewswitch button:hover { color: var(--ink); }
@@ -1137,6 +1138,8 @@
   .newest { font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); margin-left: 6px; }
   @media (max-width: 760px) {
     .wrap { padding: 16px 12px calc(var(--transport-h, 0px) + 24px); gap: 18px; }
+    .topbar { flex-wrap: wrap; }
+    .banner { order: 1; flex-basis: 100%; }
     .sect { flex-direction: column; align-items: flex-start; gap: 2px; }
     .hint.wide { display: none; } .hint.narrow { display: inline; }
     header { align-items: flex-start; }
