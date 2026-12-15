@@ -71,7 +71,7 @@ Open `http://localhost:5174/s/<token>` with a share token from the Worker
   the tracks table and waveforms use the space. The admin album list stays
   at 960px, since its cards are one line each.
 - On phones the share page header puts the label ("Shared for review") and
-  Send to screen on one row, with the artwork centred beside the title and
+  QR Scan on one row, with the artwork centred beside the title and
   artist below it (admins see their nav links there instead of the label).
 - Phones keep the transport to the waveform plus one row (title and time,
   prev/play/next, loop); the version switch and format live on the track's
@@ -93,9 +93,11 @@ decoder gap; album loop starts over from the first track when the last one
 ends. Both are implemented in the engine, not the page.
 
 **QR handoff.** The landing page's "Open from my phone" shows a QR code;
-the share page's "Send to another screen" opens the camera (jsQR), with a
+the share page's "QR Scan" button opens the camera (jsQR), with a
 line telling the other screen to go to this site (`location.host`) and choose
-"Open from my phone", and sends the current link to that screen. `Handoff.svelte` covers the native
+"Open from my phone", and sends the current link to that screen. Each live
+link in the admin album's Manage view has the same "QR Scan" button,
+so a link can go to a screen without opening it first. `Handoff.svelte` covers the native
 camera-app path. Opened share links are remembered per device in
 localStorage for that list.
 
@@ -159,7 +161,7 @@ People an admin added to an album (Collaborators in Manage) sign in at
 or a collaborator signs in on `/admin`, each is sent to their own side.
 `/projects` lists their albums. `/projects/<album id>` is the share player,
 fed by a token the session hands over (`/m/albums/:id/open`; never in the
-address bar, not remembered on the device, no "Send to another screen").
+address bar, not remembered on the device, no "QR Scan").
 They see where approval stands and can approve the album or a track **on
 behalf of the artist**, after a confirmation ("Approve for the artist"); it
 shows as approved by "<name>, for the artist". Every share page has a small

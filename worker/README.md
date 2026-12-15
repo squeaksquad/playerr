@@ -227,7 +227,7 @@ show in the downloads email "via “<name> (collaborator)”".
 | POST | `/pair/:code` | `{url}`: a phone attaches a share link on this origin (once) |
 | GET | `/pair/:code` | `waiting` → `ready` with the url (handed over once) → `expired` |
 
-The share page's "Send to another screen" button scans the QR with the
+The share page's "QR Scan" button scans the QR with the
 phone camera; scanning it with the native camera app instead opens
 `/handoff/<code>`, which lists the share links that phone has opened.
 

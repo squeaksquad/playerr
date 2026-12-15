@@ -177,7 +177,7 @@
             {/if}
           </nav>
         {/if}
-        {#if !member}<button class="btn small" onclick={() => (scanning = true)} title="Open this album on another screen by scanning the QR code it shows"><span class="long">Send to another screen</span><span class="short">Send to screen</span></button>{/if}
+        {#if !member}<button class="btn small" onclick={() => (scanning = true)} title="Open this album on another screen by scanning the QR code it shows">QR Scan</button>{/if}
         <div class="hints">space play · ← → seek 5 s · shift 30 s · 1–9 version · m mute</div>
       </div>
     </header>
@@ -226,7 +226,7 @@
   .art { width: 88px; height: 88px; flex: none; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel); }
   @media (max-width: 700px) { .art { width: 64px; height: 64px; } }
   .right { display: grid; gap: 8px; justify-items: end; }
-  .short, .narrow { display: none; }
+  .narrow { display: none; }
   .hints { font-size: 11px; color: var(--faint); }
   .adminnav { display: flex; gap: 14px; font-size: 13px; }
   .adminnav a { color: var(--muted); white-space: nowrap; }
@@ -249,8 +249,6 @@
     header { flex-direction: column; align-items: stretch; gap: 14px; padding-top: 16px; }
     .right { order: -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
     .right .btn { margin-left: auto; white-space: nowrap; }
-    .long { display: none; }
-    .short { display: inline; }
     .wide { display: none; }
     /* Its own line, so the links and button beside it can't squeeze the label to a letter. */
     .narrow { display: block; flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

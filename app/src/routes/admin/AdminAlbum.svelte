@@ -8,7 +8,8 @@
   import Comments from "../../components/Comments.svelte";
   import SavedOnDevice from "../../components/SavedOnDevice.svelte";
   import AdminActivity from "./AdminActivity.svelte";
-  import type { Comment } from "../../lib/api.ts";
+  import QrScanner from "../../components/QrScanner.svelte";
+  import { codeFromScan, pairing, type Comment } from "../../lib/api.ts";
   import { Player } from "../../lib/player.svelte.ts";
   import { versionTags } from "$engine/engine.ts";
   import { onDestroy, tick } from "svelte";
@@ -430,6 +431,19 @@
   }
   async function openLink(s: Share) {
     try { window.open(await admin.shareLink(s.id), "_blank", "noopener"); } catch (e) { error = (e as Error).message; }
+  }
+  // "QR Scan": scan the QR code another screen shows under "Open from my
+  // phone" and hand it this link, as the share page's button does.
+  let scanFor = $state<Share | null>(null);
+  async function onScan(text: string) {
+    const s = scanFor; scanFor = null;
+    const code = codeFromScan(text);
+    if (!s) return;
+    if (!code) { error = "That QR code isn't a Playerr handoff code."; return; }
+    try { // Only the path: the pair route checks the link is on its own origin, which
+      // PUBLIC_BASE_URL (what shareLink returns) needn't be.
+      await pairing.claim(code, new URL(await admin.shareLink(s.id)).pathname); flash("Sent. The link is opening on the other screen."); }
+    catch (e) { error = (e as Error).message; }
   }
   async function copy(text: string) { try { await navigator.clipboard.writeText(text); flash("Link copied."); } catch { flash("Copy failed; select the link and copy it."); } }
   // ---- Share panel in the Player view: the live links for this album and the
@@ -935,6 +949,7 @@
                 {#if !s.revoked_at && s.link_available}
                   <button class="btn small" onclick={() => copyLink(s)}>Copy link</button>
                   <button class="btn small" onclick={() => openLink(s)}>Open</button>
+                  <button class="btn small" onclick={() => (scanFor = s)} title="Open this link on another screen by scanning the QR code it shows under “Open from my phone”">QR Scan</button>
                 {:else if !s.revoked_at}
                   <span class="tag" title="Created before links became recoverable">link not recoverable</span>
                 {/if}
@@ -981,6 +996,7 @@
     {/if}
   {/if}
 </div>
+{#if scanFor}<QrScanner onscan={onScan} onclose={() => (scanFor = null)} />{/if}
 {#if album && Object.keys(player.tracks).length}
   <footer class="preview"><Transport {player} {comments} oncommentadd={view === "player" ? addComment : undefined} oncommentresolve={view === "player" ? resolveComment : undefined} oncommentdelete={view === "player" ? deleteComment : undefined} /></footer>
 {/if}

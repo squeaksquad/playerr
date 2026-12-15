@@ -107,7 +107,7 @@
     <div class="or"><span>or</span></div>
     {#if status === "idle" || status === "error"}
       <button class="btn" onclick={startPairing}>Open from my phone</button>
-      <p class="small">Shows a QR code. On your phone, open the album and tap "Send to another screen", then scan it. No typing, no sign-in.</p>
+      <p class="small">Shows a QR code. On your phone, open the album and tap "QR Scan", then scan it. No typing, no sign-in.</p>
       {#if status === "error"}<p class="err">Couldn't start. Try again.</p>{/if}
     {:else if status === "waiting" && code}
       <div class="qr">

@@ -19,7 +19,7 @@
     {:else}
       <h1>Which album?</h1>
       {#if recent.length === 0}
-        <p>This phone hasn't opened a Playerr link yet. Open the share link here first, then use its "Send to another screen" button.</p>
+        <p>This phone hasn't opened a Playerr link yet. Open the share link here first, then use its "QR Scan" button.</p>
       {:else}
         <p>Code <span class="num">{code}</span>. Pick the link to open over there:</p>
         <ul>{#each recent as r (r.url)}<li><button class="btn" onclick={() => send(r)}>{r.title}</button></li>{/each}</ul>
