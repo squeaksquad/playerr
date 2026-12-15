@@ -6,7 +6,8 @@ import { requireAdmin, type AdminVars } from "./auth.ts";
 import { now, slugify, uniqueSlug, type AlbumRow, type TrackRow, type VersionRow } from "./db.ts";
 import { decryptToken, encryptToken, hashPassword, newToken, sha256Hex, type ShareRow } from "./shares.ts";
 import { carryForward, insertComment, listComments, setResolved, validateComment, type CommentInput } from "./comments.ts";
-import { dispatchJob, markJob, type JobRow } from "./ingest.ts";
+import { AGENT_UPLOAD_MAX_BYTES, AGENT_UPLOAD_TTL_SECONDS, dispatchJob, finalizeUpload, markJob, type JobRow } from "./ingest.ts";
+import { presignUrl } from "./presign.ts";
 import { approveAlbum, approveRemainingTracks, streamObject } from "./shares.ts";
 import { defaultPrefs, emailReady, notifyDeliverables, sendTest, validTimezone, type NotificationPrefs } from "./notify.ts";
 import { adminCollaborators, collaboratorAdmin, LABEL_MAX } from "./collaborators.ts";
@@ -385,6 +386,9 @@ api.post("/tracks/:id/versions", async (c) => {
     if (!dup.peaks && peaks) { await c.env.DB.prepare("UPDATE versions SET peaks = ? WHERE id = ?").bind(peaks, dup.id).run(); dup.peaks = peaks; }
     return c.json(dup, 200);
   }
+  // Versions of a track are aligned by sample index, so they share a sample rate.
+  const other = await c.env.DB.prepare("SELECT sample_rate FROM versions WHERE track_id = ? AND sample_rate != ? LIMIT 1").bind(trackId, input.sample_rate).first<{ sample_rate: number }>();
+  if (other) return c.json({ error: `this track's versions are ${other.sample_rate} Hz and this file is ${input.sample_rate} Hz; versions of a track need the same sample rate` }, 409);
   const max = await c.env.DB.prepare("SELECT MAX(version_number) AS m FROM versions WHERE track_id = ?").bind(trackId).first<{ m: number | null }>();
   const v: VersionRow = {
     id: crypto.randomUUID(), track_id: trackId, version_number: (max?.m ?? 0) + 1,
@@ -664,6 +668,7 @@ api.post("/ingest/:id/retry", async (c) => {
   const job = await c.env.DB.prepare("SELECT * FROM ingest_jobs WHERE id = ?").bind(c.req.param("id")).first<JobRow>();
   if (!job) return c.json({ error: "not found" }, 404);
   if (job.status === "done") return c.json({ error: "job already finished" }, 400);
+  if (job.status === "awaiting_file") return c.json({ error: "the file hasn't been handed over yet; finalize it" }, 409);
   if (!(await c.env.AUDIO.head(job.key))) return c.json({ error: "the upload is no longer in the bucket; drop the file again" }, 409);
   if (!job.callback_base) { // jobs created before callback_base existed
     job.callback_base = c.env.INTERNAL_API_BASE || new URL(c.req.url).origin;
@@ -673,6 +678,55 @@ api.post("/ingest/:id/retry", async (c) => {
   const failure = await dispatchJob(c.env, job);
   if (failure) { await markJob(c.env, job.id, "error", failure); return c.json({ ...job, status: "error", message: failure }, 502); }
   return c.json({ ...job, status: "queued", message: null }, 202);
+});
+
+// ---- agent uploads: a presigned PUT straight to R2, then the same job as a browser upload ----
+
+/** The types an agent may upload, by extension; the presigned URL requires exactly this content-type. MP3 and M4A are decoded to WAV by the ingest pipeline. */
+const AGENT_TYPES: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", flac: "audio/flac", mp3: "audio/mpeg", m4a: "audio/mp4" };
+
+/**
+ * Create an upload row awaiting its file, and a presigned PUT URL for its uploads/<uuid>/<filename>
+ * key. The URL is good for that key only, PUT only, with that content-type, for an hour. The file
+ * is picked up by POST /ingest/:id/finalize, the MCP list_uploads tool, or the cron, whichever runs first.
+ */
+api.post("/ingest/presigned", async (c) => {
+  const env = c.env as Env & { R2_ACCOUNT_ID?: string; R2_BUCKET_NAME?: string; R2_ACCESS_KEY_ID?: string; R2_SECRET_ACCESS_KEY?: string };
+  if (!env.R2_ACCOUNT_ID || !env.R2_BUCKET_NAME || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY) return c.json({ error: "uploads by URL aren't set up on this server (R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)" }, 503);
+  const body = await c.req.json<{ album_id?: string; filename?: string; rough?: boolean; label?: string | null; track_id?: string | null }>();
+  if (!body.album_id || !body.filename) return c.json({ error: "album_id and filename are required" }, 400);
+  const filename = body.filename.trim();
+  // One path segment of printable characters: it becomes part of the key and of the container's temp path.
+  if (!/^[^/\\\x00-\x1f\x7f]{1,200}$/.test(filename) || filename.startsWith(".")) return c.json({ error: "filename must be a plain file name (no slashes), up to 200 characters" }, 400);
+  const contentType = AGENT_TYPES[filename.split(".").pop()!.toLowerCase()];
+  if (!filename.includes(".") || !contentType) return c.json({ error: "filename must end in .wav, .aif, .aiff, .flac, .mp3 or .m4a" }, 400);
+  const label = body.label?.trim() || null;
+  if (label && label.length > 60) return c.json({ error: "label is at most 60 characters" }, 400);
+  const album = await c.env.DB.prepare("SELECT id FROM albums WHERE id = ?").bind(body.album_id).first();
+  if (!album) return c.json({ error: "album not found" }, 404);
+  if (body.track_id) {
+    const track = await c.env.DB.prepare("SELECT album_id FROM tracks WHERE id = ?").bind(body.track_id).first<{ album_id: string }>();
+    if (!track) return c.json({ error: "track not found" }, 404);
+    if (track.album_id !== body.album_id) return c.json({ error: "that track is in another album" }, 400);
+  }
+  const id = crypto.randomUUID(), key = `uploads/${crypto.randomUUID()}/${filename}`;
+  const expiresAt = new Date(Date.now() + AGENT_UPLOAD_TTL_SECONDS * 1000).toISOString();
+  const putUrl = await presignUrl({
+    method: "PUT", endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`, bucket: env.R2_BUCKET_NAME, key,
+    accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY, region: "auto",
+    expiresSeconds: AGENT_UPLOAD_TTL_SECONDS, headers: { "content-type": contentType },
+  });
+  await c.env.DB.prepare("INSERT INTO ingest_jobs (id, album_id, key, filename, label, rough, status, message, track_id, version_id, callback_base, created_at, updated_at, expires_at, target_track_id) VALUES (?,?,?,?,?,?,'awaiting_file',?,NULL,NULL,?,?,?,?,?)")
+    .bind(id, body.album_id, key, filename, label, body.rough ? 1 : 0, "waiting for the file", c.env.INTERNAL_API_BASE || new URL(c.req.url).origin, now(), now(), expiresAt, body.track_id || null).run();
+  return c.json({ upload_id: id, put_url: putUrl, expires_at: expiresAt, max_bytes: AGENT_UPLOAD_MAX_BYTES, required_headers: { "content-type": contentType } }, 201);
+});
+
+/** Start an agent upload whose file has landed (idempotent). 409 while the file hasn't arrived. */
+api.post("/ingest/:id/finalize", async (c) => {
+  const r = await finalizeUpload(c.env, c.req.param("id"));
+  if (!r) return c.json({ error: "not found" }, 404);
+  if (r.waiting) return c.json({ error: "the file hasn't arrived yet; PUT it to put_url first", expires_at: r.job.expires_at }, 409);
+  return c.json(r.job);
 });
 
 api.patch("/ingest/:id", async (c) => {

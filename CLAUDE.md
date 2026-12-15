@@ -36,6 +36,7 @@ cd worker && npm run dev            # needs Docker; else: npm run dev -- --enabl
 npm run db:migrate:local            # after adding a migration
 npm run check                       # tsc
 npm run types                       # after editing wrangler.jsonc (and mirror structural changes in wrangler.example.jsonc)
+node scripts/test-agent-upload.mts  # MCP create_album/create_upload flow on local D1 + R2
 
 # app (http://localhost:5174, uses the worker on :8787)
 cd app && npm run dev

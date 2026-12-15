@@ -7,6 +7,7 @@ import { members } from "./members.ts";
 import { runNotifications } from "./notify.ts";
 import { dropOriginals } from "./wav.ts";
 import { oauth, oauthProvider } from "./oauth.ts";
+import { sweepAgentUploads } from "./ingest.ts";
 export { IngestContainer } from "./container.ts";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -76,6 +77,7 @@ export default {
   // and passes everything else to the app with env.OAUTH_PROVIDER added.
   fetch: (req, env, ctx) => oauthProvider(env, appHandler).fetch(req, env, ctx),
   // Cron (wrangler.jsonc triggers): comment digests and download emails, and
-  // deleting original bounces once their FLAC is verified (src/wav.ts).
-  scheduled(_event, env, ctx) { ctx.waitUntil(Promise.all([runNotifications(env), dropOriginals(env)])); },
+  // deleting original bounces once their FLAC is verified (src/wav.ts), and
+  // starting or expiring agent uploads (src/ingest.ts).
+  scheduled(_event, env, ctx) { ctx.waitUntil(Promise.all([runNotifications(env), dropOriginals(env), sweepAgentUploads(env)])); },
 } satisfies ExportedHandler<Env>;

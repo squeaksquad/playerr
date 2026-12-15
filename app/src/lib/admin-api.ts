@@ -40,7 +40,7 @@ export interface Share {
   /** The link's own title for its preview card; null: the default ("<name> · <newest version>"). */
   preview_title: string | null;
 }
-export interface IngestJob { id: string; album_id: string; key: string; filename: string; label: string | null; status: "queued" | "running" | "done" | "error"; message: string | null; track_id: string | null; version_id: string | null; created_at: string; updated_at: string }
+export interface IngestJob { id: string; album_id: string; key: string; filename: string; label: string | null; status: "awaiting_file" | "queued" | "running" | "done" | "error"; message: string | null; track_id: string | null; version_id: string | null; created_at: string; updated_at: string }
 export interface ShareEvent { kind: "open" | "play" | "download" | "deliverables"; version_id: string | null; ip_hash: string | null; at: string;
   /** "zip": a file sent in a Download all zip. */
   via?: "zip" | null }

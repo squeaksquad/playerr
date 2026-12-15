@@ -24,6 +24,12 @@ export PLAYERR_TOKEN=...                        # the Worker's INGEST_TOKEN
 
 ## What happens per file
 
+0. **Decode** MP3 and M4A to a WAV first (`decode_to_wav`), at the file's
+   own rate with no dither or gain; that WAV is the source from here on (it
+   is the "original"). ALAC is lossless and keeps its bit depth. MP3 and AAC
+   decode to floating point, written as 24-bit (rounded; anything over full
+   scale clips), so the FLAC is exact to that decode, not to a lossless
+   master: fine for roughs and references.
 1. **Probe** with ffprobe: sample rate, bit depth, channels, duration in
    samples. 16 and 24-bit fixed point only; float bounces are refused with a
    message.
@@ -63,9 +69,10 @@ identical file re-ingested deduplicated to version 1 with no re-upload.
 
 `server.py` wraps the same pipeline in a small HTTP server for the ingest
 container (`Dockerfile`: python 3.12 + ffmpeg + flac). The Worker POSTs a
-job (`{job_id, key, filename, album_id, label, api, token}`); the server
+job (`{job_id, key, filename, album_id, label, target_track_id, api, token}`); the server
 downloads the browser upload from `/api/objects/<key>`, runs `prepare()`,
-uploads the FLAC and original, registers track and version, deletes the
+uploads the FLAC and original, registers track (or, with `target_track_id`,
+an agent upload aimed at an existing track, uses that one) and version, deletes the
 temporary upload, and reports progress with `PATCH /api/ingest/<job_id>`.
 Jobs run one at a time. A job id that is already queued, running or done in
 this process is acknowledged (`202 {duplicate: true}`) and not run again: a

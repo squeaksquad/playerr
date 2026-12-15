@@ -67,14 +67,21 @@ def run_job(job: dict) -> bool:
             report(api, job_id, status="running", message="analyzing")
             p = prepare(src, work)
             report(api, job_id, status="running", message="uploading")
-            ctype = {".wav": "audio/wav", ".wave": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".flac": "audio/flac"}.get(src.suffix.lower(), "application/octet-stream")
+            # p.src, not src: an MP3 or M4A was decoded, and its WAV is the original.
+            ctype = {".wav": "audio/wav", ".wave": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".flac": "audio/flac"}.get(p.src.suffix.lower(), "application/octet-stream")
             api.upload(p.flac_key, p.flac_path, "audio/flac")
-            api.upload(p.original_key, src, ctype)
+            api.upload(p.original_key, p.src, ctype)
             report(api, job_id, status="running", message="registering")
             body = {"title": p.title}
             if p.position is not None:
                 body["position"] = p.position
-            track = api.json("POST", f"/api/albums/{job['album_id']}/tracks", body)
+            if job.get("target_track_id"):  # an agent's upload aimed at an existing track (create_upload track_id)
+                _, a = api._req("GET", f"/api/albums/{job['album_id']}?seen=0")
+                track = next((t for t in (a or {}).get("tracks", []) if t["id"] == job["target_track_id"]), None)
+                if not track:
+                    raise SystemExit("the track this upload was for no longer exists")
+            else:
+                track = api.json("POST", f"/api/albums/{job['album_id']}/tracks", body)
             payload = version_payload(p, job.get("label") or None, None)
             payload.pop("codec", None); payload.pop("sample_fmt", None)
             v = api.json("POST", f"/api/tracks/{track['id']}/versions", payload)

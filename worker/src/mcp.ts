@@ -17,7 +17,7 @@ import { internalAdminRequest } from "./auth.ts";
 export const SCOPES = {
   "playerr:read": "See albums, tracks, versions, comments, links and their activity",
   "playerr:comment": "Add, resolve and carry forward comments",
-  "playerr:manage": "Create, change and revoke share links; rename, reorder, label and approve",
+  "playerr:manage": "Create albums and upload audio; create, change and revoke share links; rename, reorder, label and approve",
 } as const;
 export type Scope = keyof typeof SCOPES;
 export const READ: Scope = "playerr:read";
@@ -127,8 +127,19 @@ function tools(server: McpServer, env: Env, granted: Set<string>, call: Call, re
       };
     });
 
-  tool("list_uploads", READ, "Recent browser uploads being processed into versions (queued, running, done, error), optionally for one album.",
-    { album: album.optional() }, true, async ({ album }) => call("GET", `/ingest${album ? `?album_id=${enc(await albumId(album))}` : ""}`));
+  tool("list_uploads", READ,
+    "Recent uploads (from the browser or create_upload) being processed into versions, newest first, optionally for one album. status: awaiting_file (create_upload made it; PUT the file), "
+    + "queued, running (message says the stage), done (track_id and version_id are set), error (message says why). An awaiting_file upload whose file has arrived is started by this call, "
+    + "so after PUTting files, poll this every 10-20 s until each is done or error. Processing a file takes about a minute, longer for long files.",
+    { album: album.optional() }, true, async ({ album }) => {
+      const path = `/ingest${album ? `?album_id=${enc(await albumId(album))}` : ""}`;
+      const jobs = await call("GET", path);
+      const waiting = jobs.filter((j: any) => j.status === "awaiting_file");
+      if (!waiting.length) return jobs;
+      // Start the ones whose file landed (finalize answers 409 for those still waiting), then list again.
+      await Promise.all(waiting.map((j: any) => call("POST", `/ingest/${enc(j.id)}/finalize`).catch(() => null)));
+      return call("GET", path);
+    });
 
   // ---- comment ----
   tool("add_comment", "playerr:comment",
@@ -196,6 +207,35 @@ function tools(server: McpServer, env: Env, granted: Set<string>, call: Call, re
     { version_id: z.string(), label: z.string().max(60).nullable().optional(), rough: z.boolean().optional() }, false,
     async ({ version_id, ...body }) => call("PATCH", `/versions/${enc(version_id)}`, body));
 
+  // ---- create and upload (same scope as the other admin changes) ----
+  tool("create_album", "playerr:manage",
+    "Create an album, as the admin page does (the slug comes from the title). An album with the same title and artist already existing is returned instead of a second one. "
+    + "To add audio: create_upload for each file, PUT each file to its put_url, then poll list_uploads until every upload is done.",
+    { title: z.string().min(1).max(200), artist: z.string().max(200).optional(), single: z.boolean().nullable().optional().describe("true or false: the admin's choice; null or absent: automatic (a single when it has one track)") }, false,
+    async ({ title, artist, single }) => {
+      let a = await call("POST", "/albums", { title, artist });
+      if (single !== undefined && single !== null) a = await call("PATCH", `/albums/${enc(a.id)}`, { single });
+      return { id: a.id, slug: a.slug, title: a.title, artist: a.artist };
+    });
+
+  tool("create_upload", "playerr:manage",
+    "Get a URL to upload one audio file into an album, where it is processed into a version exactly like a file dropped on the admin page: a file named like an existing track "
+    + "(\"02 - Song Name.wav\") becomes its next version, anything else a new track; or pass track_id to make it the next version of that track. "
+    + "Then PUT the file's bytes to put_url with required_headers (e.g. curl -X PUT -H 'content-type: audio/wav' --upload-file file.wav \"$put_url\"); the URL works once, for this file only, "
+    + "until expires_at (one hour), up to max_bytes. Then poll list_uploads until this upload_id is done (or call finalize_upload to start it at once). "
+    + "WAV, AIFF and FLAC must be 16- or 24-bit fixed point (not 32-bit float); MP3 and M4A are decoded to 24-bit first, which suits roughs. A track's versions share one sample rate.",
+    {
+      album, filename: z.string().min(1).max(200).describe("The file's name, with its extension: .wav, .aif, .aiff, .flac, .mp3 or .m4a. It names the track, as on the admin page"),
+      rough: z.boolean().default(false).describe("Mark the version a rough"),
+      label: z.string().max(60).optional().describe("Version label, e.g. \"vocal up\""),
+      track_id: z.string().optional().describe("Add as the next version of this track (in the same album) instead of matching by filename"),
+    }, false,
+    async ({ album, filename, rough, label, track_id }) => call("POST", "/ingest/presigned", { album_id: await albumId(album), filename, rough, label, track_id }));
+
+  tool("finalize_upload", "playerr:manage",
+    "Start processing a create_upload file right after its PUT finished, instead of waiting for list_uploads or the server's 5-minute sweep to notice it. Errors if the file hasn't arrived.",
+    { upload_id: z.string() }, false, async ({ upload_id }) => call("POST", `/ingest/${enc(upload_id)}/finalize`));
+
   tool("reorder_tracks", "playerr:manage", "Put an album's tracks in a new order: every track id of the album, exactly once.",
     { album, track_ids: z.array(z.string()) }, false,
     async ({ album, track_ids }) => call("PUT", `/albums/${enc(await albumId(album))}/order`, { track_ids }));
@@ -228,7 +268,8 @@ export const mcpHandler = {
 
     const server = new McpServer({ name: "playerr", version: "1.0.0" }, {
       instructions: "Playerr shares mixes and masters with clients. Positions are integer samples at the version's own sample rate; tools also accept and show m:ss.mmm. "
-        + "Albums contain tracks; a track's versions are successive bounces of it. Share links go to clients: confirm with the user before creating, changing or revoking one, or before a comment clients will see.",
+        + "Albums contain tracks; a track's versions are successive bounces of it. Share links go to clients: confirm with the user before creating, changing or revoking one, or before a comment clients will see. "
+        + "To upload audio: create_album (or use an existing album), then create_upload for each file, PUT each file's bytes to its put_url with its required_headers, then poll list_uploads until each upload is done.",
     });
     tools(server, env, granted, call, record);
     // Stateless: a new server and transport per request, JSON responses (no SSE stream to hold open).

@@ -2,7 +2,7 @@
 """
 Playerr ingest: analyze, encode, verify, upload and register audio.
 
-Per input file (WAV, AIFF or FLAC):
+Per input file (WAV, AIFF or FLAC; MP3 and M4A are first decoded to WAV, see decode_to_wav):
   1. probe     ffprobe: sample rate, bit depth, channels, duration in samples
   2. measure   ffmpeg ebur128: integrated LUFS, loudness range, true peak, sample peak
   3. encode    flac -8 (lossless); FLAC inputs are used as-is
@@ -40,7 +40,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 PART_BYTES = 48 * 1024 * 1024  # under the Worker's 64 MiB per-part cap
-AUDIO_EXTS = {".wav", ".wave", ".aif", ".aiff", ".flac"}
+AUDIO_EXTS = {".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".m4a"}
+# Decoded to a WAV before anything else; the WAV is then this upload's source.
+DECODE_EXTS = {".mp3", ".m4a"}
 
 
 # ---------------------------------------------------------------- helpers
@@ -153,6 +155,32 @@ def measure(path: Path) -> Loudness:
 
 
 # ---------------------------------------------------------------- encode + verify
+
+def decode_to_wav(src: Path, workdir: Path) -> Path:
+    """MP3 or M4A -> WAV at the file's own rate, no dither, no gain: the WAV is the source from here on.
+
+    ALAC (lossless M4A) decodes to integer PCM at its own bit depth, exactly. MP3 and AAC decode
+    to floating point; that is written as 24-bit (rounded, not dithered; anything past full scale
+    clips), so the FLAC is a bit-exact copy of that 24-bit decode, not of a lossless master.
+    """
+    out = run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_streams", "-of", "json", str(src)]).stdout
+    streams = json.loads(out).get("streams") or []
+    if not streams:
+        die(f"{src.name}: no audio stream")
+    st = streams[0]
+    if st.get("codec_name") == "alac":
+        bits = int(st.get("bits_per_raw_sample") or 0)
+        if bits not in (16, 24):
+            die(f"{src.name}: {bits}-bit ALAC is not supported (16 or 24 only)")
+    else:
+        bits = 24
+    wav = workdir / (src.stem + ".wav")
+    if wav.exists():
+        die(f"{src.name}: {wav.name} is in the way")
+    run(["ffmpeg", "-v", "error", "-i", str(src), "-map", "0:a:0", "-map_metadata", "-1", "-c:a", f"pcm_s{bits}le", str(wav)])
+    print(f"    decoded {st.get('codec_name')} to {bits}-bit WAV")
+    return wav
+
 
 def encode_flac(src: Path, bits: int, workdir: Path) -> Path:
     if src.suffix.lower() == ".flac":
@@ -304,6 +332,8 @@ class Prepared:
 
 
 def prepare(src: Path, workdir: Path) -> Prepared:
+    if src.suffix.lower() in DECODE_EXTS:
+        src = decode_to_wav(src, workdir)
     title, position = title_from_filename(src)
     print(f"  {src.name}")
     pr = probe(src)

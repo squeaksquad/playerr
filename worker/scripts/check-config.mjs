@@ -72,6 +72,7 @@ const raw = JSON.stringify(mine);
 if (/example\.com/.test(raw)) problems.push("it still has example.com placeholders (hostname, base URLs or sender addresses)");
 if (/"database_id":"0{8}-0{4}-0{4}-0{4}-0{12}"/.test(raw)) problems.push("d1_databases database_id is still the placeholder");
 if (/"id":"0{32}"/.test(raw)) problems.push("kv_namespaces id is still the placeholder (npx wrangler kv namespace create OAUTH_KV)");
+if (/"R2_ACCOUNT_ID":"</.test(raw)) problems.push("vars.R2_ACCOUNT_ID is still the placeholder (your Cloudflare account id: npx wrangler whoami)");
 if (problems.length) fail(problems);
 console.log(`✓ ${config} has every setting in ${template}`);
 

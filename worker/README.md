@@ -102,7 +102,7 @@ binding, var or limit goes in both. `npm run check` typechecks.
 | PUT | `/albums/:id/order` | `{track_ids}`: every track of the album in the new order |
 | PATCH | `/tracks/:id` | `{title}` rename; versions, comments and shares stay attached. Or `{approved, version_id?}`: mark the track approved by the admin (the given version, else the newest) or clear it. Or `{deliverables_url?, deliverables_label?}` (migrations 0024, 0027): the track's own deliverables link (https; empty clears it) and its button's name, for a single released from the album; shown on the track's card once the track is approved, and emails anyone waiting for it |
 | POST | `/albums/:id/tracks` | `{title, position?}` → track; same title in the album returns the existing track. A taken position inserts there and moves later tracks down one |
-| POST | `/tracks/:id/versions` | version record (see `VersionInput` in `src/api.ts`); both R2 objects must exist; same `original_sha256` returns the existing version |
+| POST | `/tracks/:id/versions` | version record (see `VersionInput` in `src/api.ts`); both R2 objects must exist; same `original_sha256` returns the existing version; a sample rate other than the track's versions' is refused (409) |
 | POST | `/tracks/:id/stack` | `{onto}`: this track's versions become the newest versions of `onto` (same album, same sample rate, else 409); its row goes, positions close up, and links to just this track now open `onto`. Version ids, comments and play history don't change |
 | POST | `/versions/:id/unstack` | the version becomes its own track right below, titled from its filename (or "Track (label)" if that title is taken); the rest renumber |
 | (ingest) | `POST /ingest` `rough` | migration 0020: a job started with `rough: true` marks the version it reports (`PATCH /ingest/:id` with `version_id`) as a rough |
@@ -129,8 +129,10 @@ binding, var or limit goes in both. `npm run check` typechecks.
 | DELETE | `/comments/:id` | delete; replies cascade |
 | POST | `/versions/:id/carry-forward` | `{from_version_id?, unresolved_only?}` copy threads from the previous version (default) at the same sample position; idempotent |
 
-| GET | `/ingest?album_id=` | browser-upload jobs with status |
+| GET | `/ingest?album_id=` | upload jobs (browser and agent) with status |
 | POST | `/ingest` | `{album_id, key, filename, label?}`: queue a job for the ingest container |
+| POST | `/ingest/presigned` | `{album_id, filename, rough?, label?, track_id?}` → `{upload_id, put_url, expires_at, max_bytes, required_headers}`: an agent upload (MCP `create_upload`, migration 0030). See [Agent uploads](#agent-uploads) |
+| POST | `/ingest/:id/finalize` | start an agent upload whose file has landed; idempotent; 409 while the file hasn't arrived |
 | PATCH | `/ingest/:id` | status updates from the container; a job that is `done` stays done (409) |
 | GET/DELETE | `/objects/uploads/…` | fetch or remove a browser upload (container use) |
 
@@ -315,7 +317,8 @@ cron, and simulated emails are written to files named in the dev log.
 
 `/mcp` is a remote [MCP](https://modelcontextprotocol.io) server, so an AI
 agent (Claude, or another app that speaks MCP) can work in Playerr for an
-admin: read albums and comments, leave comments, make and revoke links.
+admin: read albums and comments, leave comments, make and revoke links,
+create albums and upload audio.
 Connect it by giving the agent `https://playerr.example.com/mcp` as a custom
 connector or remote MCP server.
 
@@ -338,10 +341,10 @@ its earlier grant.
 |---|---|
 | `playerr:read` (always) | `list_albums`, `get_album`, `list_comments`, `list_links`, `album_activity`, `list_uploads` |
 | `playerr:comment` | `add_comment`, `resolve_comment`, `carry_forward_comments` |
-| `playerr:manage` | `create_link`, `get_link`, `update_link`, `revoke_link`, `update_album`, `update_track`, `update_version`, `reorder_tracks` |
+| `playerr:manage` | `create_link`, `get_link`, `update_link`, `revoke_link`, `create_album`, `update_album`, `update_track`, `update_version`, `reorder_tracks`, `create_upload`, `finalize_upload` |
 
 Tools outside the granted scopes aren't listed. There is no tool to delete
-an album, track, version or comment, upload, or manage collaborators.
+an album, track, version or comment, or manage collaborators.
 
 **Each tool calls the admin API in-process** (`src/mcp.ts`): the request is
 registered in a `WeakMap` in `src/auth.ts` with the admin it acts for, so
@@ -369,6 +372,40 @@ To test locally, `wrangler dev` needs `--local-upstream localhost:<port>`:
 otherwise requests carry the production hostname from `routes`, which
 doesn't match the resource the provider was built for, and `/mcp` answers
 without its discovery link.
+
+### Agent uploads
+
+`create_album` is `POST /api/albums` (same slug, same "same title and
+artist returns the existing album"), then `PATCH` for `single` if given.
+`create_upload` (`POST /api/ingest/presigned`) records an `ingest_jobs` row
+with status `awaiting_file`, `rough`, `label`, `expires_at` and an optional
+`target_track_id` (migration 0030), and returns an R2 **presigned PUT URL**
+for that row's `uploads/<uuid>/<filename>` key: S3 SigV4 (`src/presign.ts`)
+over the method, the key, `host` and `content-type`, for one hour. It is the
+one write to R2 that doesn't pass through the Worker, because a single file
+can be bigger than a Worker request body (100 MB). Allowed: `.wav`, `.aif(f)`,
+`.flac`, `.mp3` (`audio/mpeg`), `.m4a` (`audio/mp4`); the agent must send
+the returned `content-type`. R2 can't cap a presigned PUT's size, so a
+file over `max_bytes` (500 MB) is deleted when it's noticed and the row
+marked error.
+
+The file is noticed by whichever comes first: `finalize_upload`
+(`POST /api/ingest/:id/finalize`), `list_uploads` (it finalizes any
+`awaiting_file` row it lists), or the 5-minute cron (`sweepAgentUploads`).
+Finalizing moves the row to `queued` with a conditional update, so only one
+caller dispatches it, and from there it is a browser upload: `dispatchJob`,
+the container, `PATCH /ingest/:id`, `rough` applied to the version. With a
+`target_track_id`, `server.py` adds the version to that track instead of
+matching by title. A row still `awaiting_file` 15 minutes after its URL
+expired is marked error and its key deleted. Rows that are `awaiting_file`
+aren't re-dispatched by the container and can't be retried.
+
+Setup: an R2 API token (dashboard → R2 → Manage API tokens: Object Read &
+Write, this bucket only). Its Access Key ID and Secret Access Key are the
+secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`; `R2_ACCOUNT_ID` and
+`R2_BUCKET_NAME` are vars. Without them `create_upload` says uploads by URL
+aren't set up. Tests: `node scripts/test-agent-upload.mts` (local D1 and R2
+through wrangler's `getPlatformProxy`, a fake container).
 
 ## Ingest container
 
@@ -493,6 +530,12 @@ it once links exist, or "copy link" and emailed links stop working for the
 old ones. If you also keep them in a file here, name it `.secrets.local`
 (gitignored).
 
+Optional, for agents to upload audio (MCP `create_upload`): in the dashboard,
+R2 → Manage API tokens → create a token with Object Read & Write on this
+bucket only, then `npx wrangler secret put R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` with its keys, and set the vars `R2_ACCOUNT_ID` and
+`R2_BUCKET_NAME` in `wrangler.jsonc` (see [Agent uploads](#agent-uploads)).
+
 ### 6. First sign-in
 
 Admins are email addresses in D1, and a passkey can only be made for one
@@ -545,7 +588,8 @@ are in your `wrangler.jsonc`.
 
 - D1 `playerr`, R2 `playerr-audio`, container app
   `playerr-ingestcontainer`, assets from `../app/dist`.
-- Secrets `INGEST_TOKEN` and `SHARE_SECRET` are set with `wrangler secret
+- Secrets `INGEST_TOKEN`, `SHARE_SECRET` (and, for agent uploads,
+  `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`) are set with `wrangler secret
   put`; keep their values in `.secrets.local` (gitignored, mode 600). Use the token with the CLI:
   `PLAYERR_API=https://playerr.example.com PLAYERR_TOKEN=… ./playerr_ingest.py …`
 - Deploy: build the app (`cd ../app && npm run build`), then

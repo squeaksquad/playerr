@@ -60,7 +60,13 @@
     "EMAIL_FROM": "signin@example.com",
     // Sender for notification emails (src/notify.ts); falls back to EMAIL_FROM.
     "NOTIFY_FROM": "digest@example.com",
-    "INTERNAL_API_BASE": "https://playerr.example.com"
+    "INTERNAL_API_BASE": "https://playerr.example.com",
+    // Agent uploads (MCP create_upload) PUT straight to R2 with a presigned URL,
+    // signed with an R2 API token (Object Read & Write, this bucket only) whose
+    // keys are the secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. Without
+    // them create_upload answers that uploads by URL aren't set up.
+    "R2_ACCOUNT_ID": "<cloudflare account id>",
+    "R2_BUCKET_NAME": "playerr-audio"
     // Optional, with a Cloudflare Access application covering /auth/access
     // (README, Self-hosting step 7): add a comma above and uncomment.
     // "ACCESS_TEAM_DOMAIN": "<team>.cloudflareaccess.com",

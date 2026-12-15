@@ -15,7 +15,7 @@
   let label = $state("");
   let rough = $state(false);
   let input: HTMLInputElement;
-  const ACCEPT = /\.(wav|wave|aif|aiff|flac)$/i;
+  const ACCEPT = /\.(wav|wave|aif|aiff|flac|mp3|m4a)$/i;
 
   async function add(files: FileList | File[]) {
     const list = Array.from(files).filter((f) => ACCEPT.test(f.name));
@@ -63,7 +63,7 @@
 </script>
 
 <section class="upload">
-  <div class="sect"><span class="eyebrow">Add bounces</span><span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>WAV, AIFF or FLAC. A file named like an existing track becomes its next version; anything else becomes a new track, which you can drag onto another track to stack it.</span></div>
+  <div class="sect"><span class="eyebrow">Add bounces</span><span class="hint fold" role="button" tabindex="0" onclick={unfold} onkeydown={(e) => e.key === "Enter" && unfold(e)}>WAV, AIFF or FLAC (MP3 and M4A are decoded to 24-bit, for roughs). A file named like an existing track becomes its next version; anything else becomes a new track, which you can drag onto another track to stack it.</span></div>
   <div class="labelrow">
     <label for="ingest-label">Next files you drop:</label>
     <input id="ingest-label" bind:value={label} placeholder="optional, e.g. Prod" maxlength="60" />
@@ -76,7 +76,7 @@
     onclick={() => input.click()} onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } }}>
     <div class="big">Drop files here</div>
     <div class="small">or click to choose</div>
-    <input bind:this={input} type="file" accept=".wav,.wave,.aif,.aiff,.flac,audio/wav,audio/aiff,audio/flac" multiple hidden onchange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) void add(f); (e.target as HTMLInputElement).value = ""; }} />
+    <input bind:this={input} type="file" accept=".wav,.wave,.aif,.aiff,.flac,.mp3,.m4a,audio/wav,audio/aiff,audio/flac,audio/mpeg,audio/mp4" multiple hidden onchange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) void add(f); (e.target as HTMLInputElement).value = ""; }} />
   </div>
   {#if items.length}
     <ul>
